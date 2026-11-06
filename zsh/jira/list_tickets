@@ -20,9 +20,8 @@ _jira_fzf_multiselect() {
 		return 1
 	fi
 	printf '%s\n' "$items" | _fzf_jira --prompt="${prompt_label} > " \
-		--header="Press SPACE to toggle selection, TAB to mark, ENTER to confirm" \
+		--header="Press TAB to toggle selection, ENTER to confirm" \
 		-m \
-		--bind='space:toggle' \
 		--bind='ctrl-a:select-all' \
 		--bind='ctrl-d:deselect-all'
 }
