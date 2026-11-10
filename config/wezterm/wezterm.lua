@@ -18,7 +18,7 @@ config.font_size = 15.0
 config.default_cursor_style = "SteadyBar"
 
 -- Translucency & Styling
-config.window_background_opacity = 0.80
+config.window_background_opacity = 0.90
 config.macos_window_background_blur = 50
 -- config.color_scheme = "rose-pine-moon"
 -- config.color_scheme = 'Kanagawa (Gogh)'
