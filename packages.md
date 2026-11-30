@@ -19,7 +19,7 @@
 - `python@3.14`
 - `node`
 - `go`
-- `rust` — provides cargo
+- `rustup` — provides cargo
 - `uv`
 - `neovim`
 - `tree-sitter`, `tree-sitter-cli`

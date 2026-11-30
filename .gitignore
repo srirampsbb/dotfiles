@@ -5,3 +5,4 @@ config/herdr/session.json
 config/opencode/service.json
 zsh/local/*
 .DS_Store*
+agents/skills/grill-me

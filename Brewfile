@@ -22,7 +22,7 @@ brew "zsh-completions"         # zsh completion functions (FPATH)
 brew "python@3.14"             # keep in sync with HOMEBREW_PYTHON_VERSION (zsh/zshrc)
 brew "node"
 brew "go"
-brew "rust"                    # provides cargo for `cargo install` tools
+brew "rustup"                  # provides cargo for `cargo install` tools
 brew "uv"
 
 # --- Editor & formatting tooling ---------------------------------------------
@@ -40,6 +40,8 @@ brew "lua-language-server"     # lua checks (code-checker)
 
 # --- Agent tools --------------------------------------------------------------
 brew "herdr"                   # core formula with native Linux bottles too
+brew "hunk"                    # review-first terminal diff viewer
+brew "opencode"                # AI coding agent, built for the terminal
 
 # --- Casks --------------------------------------------------------------------
 cask "wezterm" if OS.mac?              # macOS-only GUI app

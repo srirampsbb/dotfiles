@@ -156,10 +156,18 @@ else
 	warn "cargo not found; skipping cargo packages"
 fi
 
+GO_MIN="1.26.0"
 if command -v go >/dev/null 2>&1; then
-	log "go: installing shfmt and golangci-lint"
-	go install mvdan.cc/sh/v3/cmd/shfmt@latest
-	go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+	go_ver="$(go env GOVERSION | sed 's/^go//')"
+	# Version is sufficient when GO_MIN sorts first (or equal) against the installed version
+	if [[ "$(printf '%s\n%s\n' "$GO_MIN" "$go_ver" | sort -V | head -1)" == "$GO_MIN" ]]; then
+		log "go: installing shfmt and golangci-lint"
+		# Non-fatal so one failure doesn't abort bootstrap
+		go install mvdan.cc/sh/v3/cmd/shfmt@latest || warn "go install shfmt failed"
+		go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest || warn "go install golangci-lint failed"
+	else
+		warn "go $go_ver is older than required $GO_MIN; skipping shfmt and golangci-lint (upgrade Go and re-run)"
+	fi
 else
 	warn "go not found; skipping shfmt and golangci-lint"
 fi
@@ -173,9 +181,11 @@ else
 	warn "npm not found; skipping prettier"
 fi
 
-if command -v cargo >/dev/null 2>&1; then
-	log "cargo: installing stylua"
-	cargo install stylua
+if command -v stylua >/dev/null 2>&1; then
+	log "stylua already installed; skipping"
+elif command -v cargo >/dev/null 2>&1; then
+	log "cargo: installing latest stylua"
+	cargo install stylua || warn "cargo install stylua failed"
 else
 	warn "cargo not found; skipping stylua"
 fi
