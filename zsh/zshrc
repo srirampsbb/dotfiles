@@ -202,7 +202,3 @@ eval "$(zoxide init zsh)"
 # "nvim"), which leaves Ctrl+A/Ctrl+E as self-insert instead of beginning/end of
 # line. Explicitly select emacs mode; this also overrides EDITOR auto-detection.
 bindkey -e
-
-# nutanix-harness: if you delete these lines they will be re-added next time nutanix-harness runs; comment them out instead to disable.
-[ -f "${HOME}/.nutanix-harness.rc" ] && source "${HOME}/.nutanix-harness.rc"
-alias opencode=nutanix-harness
