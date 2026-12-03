@@ -1,0 +1,44 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "_comment": "Canonical AI providers — single source for Pi + Opencode (+ Oh My Pi). Edit here, run bin/sync-ai-models.sh or bootstrap.sh. Generators translate to harness-specific schemas.",
+  "providers": {
+    "NAI": {
+      "baseUrlEnv": "OPENAI_ENDPOINT",
+      "apiKeyEnv": "OPENAI_API_KEY",
+      "api": "openai-completions",
+      "models": {
+        "muse-spark-816b": {
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 128000
+        },
+        "beam-1-501b": {
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 128000
+        }
+      }
+    }
+  },
+  "defaults": {
+    "opencode": {
+      "model": "NAI/ntnx-muse-spark"
+    },
+    "pi": {
+      "enabledModels": [
+        "NAI/ntnx-muse-spark",
+        "NAI/muse-spark-816b",
+        "NAI/beam-1-501b"
+      ],
+      "defaultModel": "ntnx-muse-spark",
+      "defaultProvider": "NAI"
+    }
+  }
+}
