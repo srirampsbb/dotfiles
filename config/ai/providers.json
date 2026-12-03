@@ -28,17 +28,10 @@
     }
   },
   "defaults": {
-    "opencode": {
-      "model": "NAI/ntnx-muse-spark"
-    },
     "pi": {
       "enabledModels": [
-        "NAI/ntnx-muse-spark",
-        "NAI/muse-spark-816b",
-        "NAI/beam-1-501b"
-      ],
-      "defaultModel": "ntnx-muse-spark",
-      "defaultProvider": "NAI"
+        "NAI/*"
+      ]
     }
   }
 }

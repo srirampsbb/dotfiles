@@ -8,12 +8,12 @@ link-agent-files() {
 		echo "❌ Error: agents source directory '$src_dir' does not exist."
 		return 1
 	fi
-	mkdir -p .cursor .opencode
 	ln -sf "$src_dir/AGENTS.md" AGENTS.md
+	rm -rf .agents
+	ln -s "$src_dir" .agents
+	# Clean up legacy per-harness symlinks
 	rm -rf .cursor/skills .opencode/skills
-	ln -s "$src_dir/skills" .cursor/skills
-	ln -s "$src_dir/skills" .opencode/skills
-	echo "Symlinked AGENTS.md and skills/ from $src_dir/ to .cursor/ and .opencode/"
+	echo "Symlinked AGENTS.md and .agents/ from $src_dir/"
 }
 
 # Checkout a Gerrit CR in a new worktree

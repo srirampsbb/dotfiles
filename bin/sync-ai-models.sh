@@ -20,13 +20,15 @@ for var in $(jq -r '.providers[] | [.baseUrlEnv, .apiKeyEnv] | .[] // empty' "$S
   fi
 done
 
-# Pi: env-only — no hardcoded URLs/secrets
+# Pi: baseUrl is a literal string in models.json (Pi does not expand $NAME in baseUrl, only in apiKey),
+# so write the resolved value from the environment. Generated file is local, never committed.
+# apiKey stays a $NAME reference so the secret is not written to disk.
 jq '
   {
     "$schema": "https://pi.dev/schemas/models.schema.json",
     providers: (.providers | with_entries(
       .value |= {
-        baseUrl: "${\(.baseUrlEnv)}",
+        baseUrl: ($ENV[.baseUrlEnv] // "" | if . == "" then "${\(.baseUrlEnv)}" else . end),
         api: .api,
         apiKey: "${\(.apiKeyEnv)}",
         models: (.models | to_entries | map({id: .key, name: .key} + .value))
@@ -38,17 +40,15 @@ echo "wrote $PI_MODELS"
 
 # Opencode: generated via python to avoid jq escaping issues; also env-only
 python3 <<PY
-import json, pathlib
+import json, os, pathlib
 src = pathlib.Path("$SRC")
 data = json.loads(src.read_text())
-opencode_model = data.get("defaults", {}).get("opencode", {}).get("model", "NAI/ntnx-muse-spark")
+first_provider = next(iter(data["providers"]))
+first_model = next(iter(data["providers"][first_provider]["models"]))
+opencode_model = data.get("defaults", {}).get("opencode", {}).get("model", f"{first_provider}/{first_model}")
 out = {
     "\$schema": "https://opencode.ai/config.json",
     "model": opencode_model,
-    "policies": [
-        {"action": "provider.use", "resource": "*", "effect": "deny"},
-        {"action": "provider.use", "resource": "NAI", "effect": "allow"},
-    ],
     "plugins": ["opencode-models-discovery@latest"],
     "providers": {}
 }
@@ -57,30 +57,33 @@ for k, v in data["providers"].items():
         "name": k,
         "package": "aisdk:@ai-sdk/openai-compatible",
         "env": [v["apiKeyEnv"]],
-        "settings": {"baseURL": f"{{env:{v['baseUrlEnv']}}}", "apiKey": f"{{env:{v['apiKeyEnv']}}}"},
+        # opencode does not expand {env:...} in baseURL (Route requires a literal), so write the resolved endpoint
+        "settings": {"baseURL": os.environ.get(v["baseUrlEnv"]) or f"{{env:{v['baseUrlEnv']}}}", "apiKey": f"{{env:{v['apiKeyEnv']}}}"},
         "models": {mk: {"capabilities": {"tools": True, "input": mv["input"], "output": ["text"]}, "limit": {"context": mv["contextWindow"], "output": mv["maxTokens"]}} for mk, mv in v["models"].items()}
     }
+# Merge: "providers" and "model" are owned by this script; keep every other key already in the file
+cfg = pathlib.Path("$OPENCODE_CFG")
+existing = json.loads(cfg.read_text()) if cfg.exists() else {}
+if existing:
+    existing["providers"] = out["providers"]
+    existing["model"] = out["model"]
+    out = existing
 pathlib.Path("$OPENCODE_CFG.tmp").write_text(json.dumps(out, indent=2) + "\n")
 PY
 mv "$OPENCODE_CFG.tmp" "$OPENCODE_CFG"
 echo "wrote $OPENCODE_CFG"
 
-# Sync Pi defaults: defaultModel/provider always = first of enabledModels (single source)
-if jq -e '.defaults.pi.enabledModels' "$SRC" >/dev/null; then
-  jq '
-    .defaults.pi.defaultModel = (.defaults.pi.enabledModels[0] | split("/")[1]) |
-    .defaults.pi.defaultProvider = (.defaults.pi.enabledModels[0] | split("/")[0]) |
-    .defaults.opencode.model = .defaults.pi.enabledModels[0]
-  ' "$SRC" > "$SRC.tmp" && mv "$SRC.tmp" "$SRC"
-fi
-if jq -e '.defaults.pi' "$SRC" >/dev/null; then
-  PI_SETTINGS="$HOME/.pi/agent/settings.json"
-  if [[ -f "$PI_SETTINGS" ]]; then
-    jq --argjson d "$(jq '.defaults.pi' "$SRC")" '. * $d' "$PI_SETTINGS" > "$PI_SETTINGS.tmp" && mv "$PI_SETTINGS.tmp" "$PI_SETTINGS"
-    echo "updated $PI_SETTINGS defaults (default=${d:-default from enabledModels[0]})"
-  fi
-fi
-if jq -e '.defaults.opencode.model' "$SRC" >/dev/null; then
-  # ensure opencode default stays in sync with Pi default (already set above)
-  :
+# Pi defaults: default provider/model = first provider and its first model, unless set explicitly in defaults.pi.
+# Derived here (not from enabledModels) because enabledModels may contain globs like NAI/*.
+PI_SETTINGS="$HOME/.pi/agent/settings.json"
+if [[ -f "$PI_SETTINGS" ]]; then
+  jq --argjson d "$(jq '
+    (.defaults.pi // {}) as $pi
+    | ($pi.defaultProvider // (.providers | keys_unsorted[0])) as $p
+    | $pi + {
+        defaultProvider: $p,
+        defaultModel: ($pi.defaultModel // (.providers[$p].models | keys_unsorted[0]))
+      }
+  ' "$SRC")" '. * $d' "$PI_SETTINGS" > "$PI_SETTINGS.tmp" && mv "$PI_SETTINGS.tmp" "$PI_SETTINGS"
+  echo "updated $PI_SETTINGS defaults"
 fi
