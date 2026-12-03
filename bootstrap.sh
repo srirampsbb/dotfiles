@@ -296,4 +296,14 @@ else
 	warn "zsh not installed"
 fi
 
+# 6 ── AI model configs (Pi + Opencode + Oh My Pi) — single source in config/ai/providers.json
+if [[ -f "$REPO/config/ai/providers.json" ]]; then
+  if [[ -x "$REPO/bin/sync-ai-models.sh" ]]; then
+    log "Syncing AI model configs from config/ai/providers.json"
+    "$REPO/bin/sync-ai-models.sh" || warn "sync-ai-models.sh failed"
+  else
+    warn "config/ai/providers.json exists but bin/sync-ai-models.sh not executable"
+  fi
+fi
+
 log "Done. Open a new terminal (or run: exec zsh)."

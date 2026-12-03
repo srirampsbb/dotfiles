@@ -17,9 +17,9 @@ When working with Go files (.go), use this skill to ensure proper coding, lintin
 
 - First, understand the package structure in the repo and the functionality of each package
 - When creating new functions, consider grouping them into packages where applicable. Then either fit them into existing packages or create new packages as needed
-- Where appripriate, define interfaces
-- Use mockery to generate mocks for interfaces as well as external packages to the extent possible
-- Write unit tests that achieve code coverage of at least 85%
+- For all functions - determine whether they need to be added to existing interfaces in the package or it would be better to create a new interface with specific functions added/modified in the worktree.
+- Use mockery to generate mocks for interfaces and to 3rd party packages to the extent possible. make sure to modify generate targets in the nearest Makefile in the repo so the files get generated at build time. do NOT check in generated files. if any generated files are checked-in raise a user warning with the list.
+- Write unit tests that achieve code coverage of at least 85%. Ensure unit tests are invoked as part of at least one target in a Makefile and ensure that target runs without issues.
 
 ### 2. Linting
 
@@ -42,6 +42,7 @@ If LSP is enabled (`gopls`):
 
 - Review diagnostic warnings/errors after writes
 - Apply quick fixes suggested by `gopls`
+- present a summary of what was fixed or not
 
 ### 5. Dependency Management
 
