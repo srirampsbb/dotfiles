@@ -288,17 +288,23 @@ fi
 [[ -f "$REPO/config/opencode/tui.json" ]] && link "$CONFIG/opencode/tui.json" "$REPO/config/opencode/tui.json"
 [[ -d "$REPO/config/opencode/commands" ]] && link "$CONFIG/opencode/commands" "$REPO/config/opencode/commands"
 
+# Agent extensions: shared source, linked into both harnesses (pi + omp use .pi configDir).
+# Keep legacy omp path for compat; link pi path so either install loads it.
+mkdir -p "$HOME/.pi/agent" "$HOME/.omp/agent"
+link "$HOME/.pi/agent/extensions" "$REPO/config/agent/extensions"
+link "$HOME/.omp/agent/extensions" "$REPO/config/agent/extensions"
+
 # herdr
 mkdir -p "$CONFIG/herdr"
 [[ -f "$REPO/config/herdr/config.toml" ]] && link "$CONFIG/herdr/config.toml" "$REPO/config/herdr/config.toml"
 
-# OMP (Oh My Pi): only the hand-edited config, LSP config and post-edit hook are
-# tracked. Runtime state (sessions, DBs, caches, logs) and models.yml (generated
+# OMP (Oh My Pi): only the hand-edited config + LSP config are tracked.
+# Runtime state (sessions, DBs, caches, logs) and models.yml (generated
 # by sync-ai-models.sh) stay as real files in ~/.omp/agent.
+# Extensions are linked above (shared pi+omp).
 mkdir -p "$HOME/.omp/agent"
 link "$HOME/.omp/agent/config.yml" "$REPO/config/omp/config.yml"
 link "$HOME/.omp/agent/lsp.json" "$REPO/config/omp/lsp.json"
-link "$HOME/.omp/agent/extensions" "$REPO/config/omp/extensions"
 
 # 5 ── misc --------------------------------------------------------------------
 if command -v zsh >/dev/null 2>&1; then

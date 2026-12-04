@@ -4,7 +4,7 @@
 # is logged and the affected check is skipped.
 #
 # Per-file dispatch mirrors the nvim config (conform.nvim + nvim-lint) and the
-# OMP post-edit hook (~/.omp/agent/extensions/format-lint.ts). Keep the three in
+# agent post-edit hook (config/agent/extensions/format-lint.ts, shared by pi+OMP). Keep the three in
 # sync: change a tool or flag in one place, change it in all three.
 #
 # Only ONES found in PATH are run. Missing tools are reported in a summary at
