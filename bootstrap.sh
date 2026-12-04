@@ -199,6 +199,11 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 if command -v uv >/dev/null 2>&1; then
 	for tool in basedpyright ruff cfn-lint; do
+		# uv errors when the executable already exists, so skip before calling it
+		if command -v "$tool" >/dev/null 2>&1; then
+			log "uv tool: $tool already installed; skipping"
+			continue
+		fi
 		log "uv tool: $tool"
 		uv tool install "$tool" || warn "uv tool install $tool failed"
 	done
