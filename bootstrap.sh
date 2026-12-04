@@ -182,6 +182,17 @@ else
 	warn "npm not found; skipping prettier"
 fi
 
+# omp (Oh My Pi coding agent, npm package provides the `omp` bin). Skip when any
+# omp is already on PATH so an existing install (e.g. `omp update`) isn't clobbered.
+if command -v omp >/dev/null 2>&1; then
+	log "omp already installed ($(omp --version 2>/dev/null || echo unknown)); skipping"
+elif command -v npm >/dev/null 2>&1; then
+	log "npm: installing omp (@oh-my-pi/pi-coding-agent)"
+	npm install -g @oh-my-pi/pi-coding-agent || warn "npm install omp failed"
+else
+	warn "npm not found; skipping omp"
+fi
+
 if command -v stylua >/dev/null 2>&1; then
 	log "stylua already installed; skipping"
 elif command -v cargo >/dev/null 2>&1; then
