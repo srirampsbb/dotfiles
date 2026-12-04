@@ -184,6 +184,9 @@ fi
 # 3. User-local binaries (uv tool installs, pipx, etc.)
 [[ -d "$HOME/.local/bin" ]] && export PATH="$HOME/.local/bin:$PATH"
 
+# 3b. bun (Linux installs bun to ~/.bun/bin; omp launches it)
+[[ -d "$HOME/.bun/bin" ]] && export PATH="$HOME/.bun/bin:$PATH"
+
 # 4. Go binaries
 if command -v go >/dev/null 2>&1; then
 	export GOPATH="$(go env GOPATH)"

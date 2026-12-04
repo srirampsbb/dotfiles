@@ -53,6 +53,7 @@ fi
 
 # User-local binaries (uv tool installs, pipx, etc.)
 [[ -d "$HOME/.local/bin" ]] && export PATH="$HOME/.local/bin:$PATH"
+[[ -d "$HOME/.bun/bin" ]] && export PATH="$HOME/.bun/bin:$PATH"
 
 # Go binaries
 if command -v go >/dev/null 2>&1; then

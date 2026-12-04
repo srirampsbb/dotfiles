@@ -17,6 +17,9 @@ set -euo pipefail
 REPO="${DOTFILES:-$HOME/.dotfiles}"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 OS="$(uname -s)"
+# User-local bins first: node/npm/bun/omp installed there must win over system copies
+# (Rocky's dnf nodejs is v10, too old for omp, and its global prefix is root-owned).
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"
 
 c_info=$'\033[1;34m'
 c_warn=$'\033[1;33m'
@@ -237,7 +240,7 @@ if ! command -v uv >/dev/null 2>&1; then
 	export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 fi
 if command -v uv >/dev/null 2>&1; then
-	for tool in basedpyright ruff cfn-lint; do
+	for tool in basedpyright ruff cfn-lint tombi; do
 		# uv errors when the executable already exists, so skip before calling it
 		if command -v "$tool" >/dev/null 2>&1; then
 			log "uv tool: $tool already installed; skipping"
