@@ -46,6 +46,6 @@ brew "herdr"                   # core formula with native Linux bottles too
 brew "hunk"                    # review-first terminal diff viewer
 brew "opencode"                # AI coding agent, built for the terminal
 
-# --- Casks --------------------------------------------------------------------
 cask "wezterm" if OS.mac?              # macOS-only GUI app
-cask "font-hack-nerd-font"             # font cask: macOS + Linux (~/.local/share/fonts)
+cask "font-jetbrains-mono-nerd-font" if OS.mac? # wezterm primary font (config/wezterm/wezterm.lua)
+cask "font-hack-nerd-font" if OS.mac?           # wezterm fallback font; macOS-only cask (Linux renders client-side over SSH)

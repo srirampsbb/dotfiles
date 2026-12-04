@@ -127,12 +127,31 @@ elif [[ "$is_rocky_rhel" == true ]]; then
 		log "linked fd-find -> $HOME/.local/bin/fd"
 	fi
 
-	# herdr/opencode: may not be packaged on EL8; warn if missing
-	command -v herdr >/dev/null 2>&1 || warn "herdr not installed (optional; can install via binary/cargo if needed)"
-	command -v opencode >/dev/null 2>&1 || warn "opencode not installed (optional; can install via binary/npm/cargo if needed)"
+	# Nerd Fonts on Linux: SSH clients render fonts locally (remote just sends
+	# codepoints), so this is optional — but harmless and useful for local
+	# console/VNC, yazi image previews that rasterize server-side, etc.
+	# macOS installs these via Brewfile casks; here we fetch the zip directly.
+	if fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd Font"; then
+		log "JetBrainsMono Nerd Font already installed"
+	else
+		log "Installing JetBrainsMono Nerd Font (Linux)"
+		tmpdir="$(mktemp -d)"
+		# shellcheck disable=SC2064
+		trap "rm -rf '$tmpdir'" RETURN 2>/dev/null || trap "rm -rf $tmpdir" EXIT
+		if curl -fsSL -o "$tmpdir/JetBrainsMono.zip" \
+			"https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" 2>/dev/null &&
+			unzip -oq "$tmpdir/JetBrainsMono.zip" -d "$HOME/.local/share/fonts/JetBrainsMonoNerdFont" 2>/dev/null; then
+			fc-cache -f "$HOME/.local/share/fonts" >/dev/null 2>&1 || true
+			log "JetBrainsMono Nerd Font installed to ~/.local/share/fonts/JetBrainsMonoNerdFont"
+		else
+			warn "JetBrainsMono Nerd Font install failed (network/unzip); optional — re-run bootstrap to retry"
+		fi
+		rm -rf "$tmpdir"
+		trap - RETURN 2>/dev/null || trap - EXIT 2>/dev/null || true
+	fi
 
-	# GUI/font not applicable on headless Linux
-	log "Skipping GUI casks (wezterm, Nerd Font) on Linux"
+	# wezterm GUI cask only applies on macOS
+	log "Skipping wezterm cask on Linux (install locally on macOS via Brewfile)"
 else
 	warn "Unsupported OS '$OS' — treating as best-effort (no native pkg manager configured)"
 fi
