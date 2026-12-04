@@ -2,11 +2,27 @@ modelRoles: { default: cursor/claude-haiku-5-5 }
 symbolPreset: nerd
 composer:
   shape: band
+  providerIcon: false
 theme:
-  dark: titanium
-  light: light
+  dark: dark-tokyo-night
+  light: mahogany
 update:
   auto: true
 setupVersion: 3
 lsp:
   formatOnWrite: false
+proseOnlyThinking: true
+defaultThinkingLevel: medium
+hideThinkingBlock: false
+statusLine:
+  preset: custom
+  separator: powerline
+  contextLine: embedded
+  compactThinkingLevel: false
+  transparent: true
+bash:
+  enabled: true
+browser:
+  enabled: false
+speechgen:
+  enabled: true
