@@ -1,0 +1,77 @@
+{
+	"servers": {
+		"basedpyright": {
+			"settings": {
+				"basedpyright": {
+					"analysis": {
+						"autoSearchPaths": true,
+						"useLibraryCodeForTypes": true,
+						"diagnosticMode": "openFilesOnly",
+						"typeCheckingMode": "standard"
+					}
+				}
+			}
+		},
+		"lua-language-server": {
+			"settings": {
+				"Lua": {
+					"format": {
+						"enable": false
+					},
+					"diagnostics": {
+						"globals": [
+							"vim"
+						]
+					}
+				}
+			}
+		},
+		"shuck": {
+			"command": "shuck",
+			"args": [
+				"server"
+			],
+			"fileTypes": [
+				".sh",
+				".bash",
+				".zsh",
+				".zshrc"
+			],
+			"rootMarkers": [
+				".git",
+				".zshrc"
+			]
+		},
+		"vscode-json-language-server": {
+			"initOptions": {
+				"provideFormatter": false
+			}
+		},
+		"yamlls": {
+			"settings": {
+				"yaml": {
+					"validate": true,
+					"format": {
+						"enable": false
+					},
+					"hover": true,
+					"completion": true
+				},
+				"redhat": {
+					"telemetry": {
+						"enabled": false
+					}
+				}
+			}
+		},
+		"marksman": {},
+		"rust-analyzer": {},
+		"gopls": {},
+		"pyright": {
+			"disabled": true
+		},
+		"bashls": {
+			"disabled": true
+		}
+	}
+}

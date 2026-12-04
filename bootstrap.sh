@@ -150,8 +150,8 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 # Install cargo tools (compiles from source, may take 5–10 minutes)
 if command -v cargo >/dev/null 2>&1; then
-	log "cargo: shuck-cli, zoxide (compiling from source — this may take a while)"
-	cargo install shuck-cli zoxide || warn "some cargo packages failed (maybe already installed)"
+	log "cargo: shuck-cli, zoxide, tree-sitter-cli (compiling from source — this may take a while)"
+	cargo install shuck-cli zoxide tree-sitter-cli || warn "some cargo packages failed (maybe already installed)"
 else
 	warn "cargo not found; skipping cargo packages"
 fi
@@ -161,9 +161,10 @@ if command -v go >/dev/null 2>&1; then
 	go_ver="$(go env GOVERSION | sed 's/^go//')"
 	# Version is sufficient when GO_MIN sorts first (or equal) against the installed version
 	if [[ "$(printf '%s\n%s\n' "$GO_MIN" "$go_ver" | sort -V | head -1)" == "$GO_MIN" ]]; then
-		log "go: installing shfmt and golangci-lint"
+		log "go: installing shfmt, goimports and golangci-lint"
 		# Non-fatal so one failure doesn't abort bootstrap
 		go install mvdan.cc/sh/v3/cmd/shfmt@latest || warn "go install shfmt failed"
+		go install golang.org/x/tools/cmd/goimports@latest || warn "go install goimports failed"
 		go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest || warn "go install golangci-lint failed"
 	else
 		warn "go $go_ver is older than required $GO_MIN; skipping shfmt and golangci-lint (upgrade Go and re-run)"
@@ -197,8 +198,10 @@ if ! command -v uv >/dev/null 2>&1; then
 	export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 fi
 if command -v uv >/dev/null 2>&1; then
-	log "uv tool: basedpyright"
-	uv tool install basedpyright || warn "uv tool install basedpyright failed"
+	for tool in basedpyright ruff cfn-lint; do
+		log "uv tool: $tool"
+		uv tool install "$tool" || warn "uv tool install $tool failed"
+	done
 else
 	warn "uv not found; skipping uv tools"
 fi
@@ -289,6 +292,14 @@ fi
 mkdir -p "$CONFIG/herdr"
 [[ -f "$REPO/config/herdr/config.toml" ]] && link "$CONFIG/herdr/config.toml" "$REPO/config/herdr/config.toml"
 
+# OMP (Oh My Pi): only the hand-edited config, LSP config and post-edit hook are
+# tracked. Runtime state (sessions, DBs, caches, logs) and models.yml (generated
+# by sync-ai-models.sh) stay as real files in ~/.omp/agent.
+mkdir -p "$HOME/.omp/agent"
+link "$HOME/.omp/agent/config.yml" "$REPO/config/omp/config.yml"
+link "$HOME/.omp/agent/lsp.json" "$REPO/config/omp/lsp.json"
+link "$HOME/.omp/agent/extensions" "$REPO/config/omp/extensions"
+
 # 5 ── misc --------------------------------------------------------------------
 if command -v zsh >/dev/null 2>&1; then
 	log "zsh installed; leaving login shell unchanged"
@@ -298,12 +309,20 @@ fi
 
 # 6 ── AI model configs (Pi + Opencode + Oh My Pi) — single source in config/ai/providers.json
 if [[ -f "$REPO/config/ai/providers.json" ]]; then
-  if [[ -x "$REPO/bin/sync-ai-models.sh" ]]; then
-    log "Syncing AI model configs from config/ai/providers.json"
-    "$REPO/bin/sync-ai-models.sh" || warn "sync-ai-models.sh failed"
-  else
-    warn "config/ai/providers.json exists but bin/sync-ai-models.sh not executable"
-  fi
+	if [[ -x "$REPO/bin/sync-ai-models.sh" ]]; then
+		log "Syncing AI model configs from config/ai/providers.json"
+		"$REPO/bin/sync-ai-models.sh" || warn "sync-ai-models.sh failed"
+	else
+		warn "config/ai/providers.json exists but bin/sync-ai-models.sh not executable"
+	fi
+fi
+
+# 7 ── tooling check (nvim + OMP LSPs, formatters, linters) --------------------
+if [[ -x "$REPO/bin/check-tooling" ]]; then
+	log "Checking nvim/OMP LSP, formatter and linter tooling"
+	"$REPO/bin/check-tooling" || warn "check-tooling reported problems (see above)"
+else
+	warn "bin/check-tooling missing or not executable"
 fi
 
 log "Done. Open a new terminal (or run: exec zsh)."

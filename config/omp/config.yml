@@ -1,0 +1,12 @@
+modelRoles: { default: cursor/claude-haiku-5-5 }
+symbolPreset: nerd
+composer:
+  shape: band
+theme:
+  dark: titanium
+  light: light
+update:
+  auto: true
+setupVersion: 3
+lsp:
+  formatOnWrite: false

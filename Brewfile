@@ -31,9 +31,11 @@ brew "tree-sitter"
 brew "tree-sitter-cli"
 brew "shfmt"                   # shell formatting (code-checker)
 brew "prettier"               # json/yaml/md formatting (nvim + code-checker)
+brew "markdownlint-cli"       # markdown lint (nvim-lint + OMP hook)
 brew "stylua"                  # lua formatting (nvim + code-checker)
 brew "tombi"                   # toml formatting + linting (code-checker)
 brew "ruff"                    # python lint/format (nvim)
+brew "cfn-lint"                # CloudFormation lint (nvim-lint cfn_lint)
 brew "goimports"               # go formatting (nvim)
 brew "golangci-lint"           # go linting (code-checker)
 brew "lua-language-server"     # lua checks (code-checker)

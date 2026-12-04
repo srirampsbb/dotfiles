@@ -1,0 +1,169 @@
+#!/usr/bin/env bash
+# check-tooling — verify the LSP servers, formatters and linters used by nvim and
+# OMP are installed, and that both editors enable the same LSP servers.
+#
+#   ~/.dotfiles/bin/check-tooling
+#
+# Read-only: it reports problems but installs nothing. Exit status is 0 when all
+# tools are present and the two editors agree, 1 otherwise. Called by bootstrap.sh.
+#
+# Bash 3.2 compatible (macOS default), so no associative arrays or mapfile.
+
+REPO="${DOTFILES:-$HOME/.dotfiles}"
+NVIM_INIT="$REPO/config/nvim/init.lua"
+OMP_LSP="${OMP_LSP:-$HOME/.omp/agent/lsp.json}"
+MASON_BIN="${XDG_DATA_HOME:-$HOME/.local/share}/nvim/mason/bin"
+
+# Where tools land on each OS when they were installed by bootstrap but the
+# current shell's PATH doesn't include them yet (cargo, go, uv, brew, mason).
+EXTRA_DIRS=(
+	"$HOME/.cargo/bin"
+	"$HOME/.local/bin"
+	"$HOME/go/bin"
+	"/opt/homebrew/bin"
+	"/usr/local/bin"
+	"$MASON_BIN"
+)
+
+# Formatters and linters called by the nvim config (conform / nvim-lint) and by
+# the OMP post-edit hook. Each must exist.
+TOOLS=(
+	ruff
+	goimports
+	shfmt
+	stylua
+	prettier
+	markdownlint
+	tombi
+	cfn-lint
+)
+
+# LSP servers, as "nvim-name:omp-name:binary". The nvim and OMP names differ for
+# some servers (e.g. lua_ls vs lua-language-server), so they are mapped here.
+# Add a row here when a server is added to either side; the script flags any
+# server enabled on one side that has no row.
+LSP_PAIRS=(
+	"basedpyright:basedpyright:basedpyright"
+	"gopls:gopls:gopls"
+	"shuck:shuck:shuck"
+	"jsonls:vscode-json-language-server:vscode-json-language-server"
+	"yamlls:yamlls:yaml-language-server"
+	"marksman:marksman:marksman"
+	"rust_analyzer:rust-analyzer:rust-analyzer"
+	"lua_ls:lua-language-server:lua-language-server"
+)
+
+c_ok=$'\033[1;32m'
+c_warn=$'\033[1;33m'
+c_err=$'\033[1;31m'
+c_off=$'\033[0m'
+
+problems=()
+warnings=()
+
+ok() { printf '  %sok%s       %s\n' "$c_ok" "$c_off" "$*"; }
+missing() {
+	printf '  %sMISSING%s  %s\n' "$c_err" "$c_off" "$*"
+	problems+=("$*")
+}
+warn() {
+	printf '%s!!%s %s\n' "$c_warn" "$c_off" "$*"
+	warnings+=("$*")
+}
+
+# Succeeds if the binary is on PATH or in one of the known install dirs.
+find_bin() {
+	local name="$1" d
+	command -v "$name" >/dev/null 2>&1 && return 0
+	for d in "${EXTRA_DIRS[@]}"; do
+		[[ -x "$d/$name" ]] && return 0
+	done
+	return 1
+}
+
+check_bin() {
+	if find_bin "$1"; then ok "$1"; else missing "$1"; fi
+}
+
+# Server names enabled in the nvim `servers` table (commented-out entries skipped).
+nvim_servers() {
+	[[ -f "$NVIM_INIT" ]] || return 1
+	awk '
+		/local servers = \{/ { inside = 1; next }
+		inside && /^  \}/ { exit }
+		inside && /^    [a-zA-Z_]+ = / { sub(/^    /, ""); sub(/ .*/, ""); print }
+	' "$NVIM_INIT"
+}
+
+# Server names enabled in OMP's lsp.json (entries with "disabled": true skipped).
+omp_servers() {
+	jq -r '.servers | to_entries[] | select(.value.disabled != true) | .key' "$OMP_LSP"
+}
+
+echo "==> Formatters and linters"
+for tool in "${TOOLS[@]}"; do
+	check_bin "$tool"
+done
+
+echo "==> LSP servers"
+NVIM_LIST=""
+if [[ -f "$NVIM_INIT" ]]; then
+	NVIM_LIST="$(nvim_servers)"
+else
+	warn "nvim config not found at $NVIM_INIT; skipping nvim LSP parity"
+fi
+
+OMP_LIST=""
+if [[ ! -f "$OMP_LSP" ]]; then
+	warn "OMP not configured ($OMP_LSP missing); skipping OMP LSP parity"
+elif ! command -v jq >/dev/null 2>&1; then
+	warn "jq not installed; skipping OMP LSP parity"
+else
+	OMP_LIST="$(omp_servers)"
+fi
+
+for pair in "${LSP_PAIRS[@]}"; do
+	IFS=: read -r nv om bin <<<"$pair"
+	nv_on=false
+	om_on=false
+	printf '%s\n' "$NVIM_LIST" | grep -qx "$nv" && nv_on=true
+	printf '%s\n' "$OMP_LIST" | grep -qx "$om" && om_on=true
+
+	if [[ "$nv_on" == true && "$om_on" == true ]]; then
+		check_bin "$bin"
+	elif [[ "$nv_on" == true && -n "$OMP_LIST" ]]; then
+		missing "$om is not enabled in OMP but nvim enables $nv"
+	elif [[ "$om_on" == true && -n "$NVIM_LIST" ]]; then
+		missing "$nv is not enabled in nvim but OMP enables $om"
+	fi
+done
+
+# Any server enabled on one side without a row in LSP_PAIRS is unmapped drift.
+NVIM_COLUMN="$(printf '%s\n' "${LSP_PAIRS[@]}" | cut -d: -f1)"
+OMP_COLUMN="$(printf '%s\n' "${LSP_PAIRS[@]}" | cut -d: -f2)"
+if [[ -n "$NVIM_LIST" ]]; then
+	while read -r name; do
+		[[ -z "$name" ]] && continue
+		printf '%s\n' "$NVIM_COLUMN" | grep -qx "$name" ||
+			missing "nvim server '$name' has no entry in LSP_PAIRS (add it to bin/check-tooling)"
+	done <<<"$NVIM_LIST"
+fi
+if [[ -n "$OMP_LIST" ]]; then
+	while read -r name; do
+		[[ -z "$name" ]] && continue
+		printf '%s\n' "$OMP_COLUMN" | grep -qx "$name" ||
+			missing "OMP server '$name' has no entry in LSP_PAIRS (add it to bin/check-tooling)"
+	done <<<"$OMP_LIST"
+fi
+
+echo "----------------------------------------"
+if ((${#warnings[@]})); then
+	for w in "${warnings[@]}"; do printf '%s!!%s %s\n' "$c_warn" "$c_off" "$w"; done
+fi
+if ((${#problems[@]})); then
+	printf '%sxx%s %d problem(s):\n' "$c_err" "$c_off" "${#problems[@]}"
+	for p in "${problems[@]}"; do printf '   - %s\n' "$p"; done
+	exit 1
+fi
+echo "All tooling present and nvim/OMP LSP servers in sync."
+exit 0

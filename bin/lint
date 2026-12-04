@@ -3,6 +3,10 @@
 # Each required executable is checked before use; if missing, an explicit error
 # is logged and the affected check is skipped.
 #
+# Per-file dispatch mirrors the nvim config (conform.nvim + nvim-lint) and the
+# OMP post-edit hook (~/.omp/agent/extensions/format-lint.ts). Keep the three in
+# sync: change a tool or flag in one place, change it in all three.
+#
 # Only ONES found in PATH are run. Missing tools are reported in a summary at
 # the end so the LM can install them or follow up.
 #
@@ -72,107 +76,122 @@ print "Checking files:"
 print -l -- "${CHANGED_FILES[@]}"
 print "----------------------------------------"
 
-# Split the changed files into per-language arrays. `${(M)array:#pattern}` keeps
-# the elements matching the glob and drops the rest, so no word splitting is
-# needed.
-typeset -a PYTHON_FILES GO_FILES SH_FILES ZSH_FILES LUA_FILES TOML_FILES JSON_FILES YAML_FILES MD_FILES
-PYTHON_FILES=(${(M)CHANGED_FILES:#*.py})
-GO_FILES=(${(M)CHANGED_FILES:#*.go})
-SH_FILES=(${(M)CHANGED_FILES:#*.sh})
-ZSH_FILES=(${(M)CHANGED_FILES:#*.zsh})
-LUA_FILES=(${(M)CHANGED_FILES:#*.lua})
-TOML_FILES=(${(M)CHANGED_FILES:#*.toml})
-JSON_FILES=(${(M)CHANGED_FILES:#*.(json|jsonc)})
-YAML_FILES=(${(M)CHANGED_FILES:#*.(yml|yaml)})
-MD_FILES=(${(M)CHANGED_FILES:#*.(md|mdx)})
-
 # Tracks executables that were required but not found in PATH.
 typeset -a MISSING_TOOLS
+typeset -A REPORTED_MISSING
 
 # Verify an executable exists before invoking it. On failure, log an explicit
-# error, record the tool, and return non-zero so the caller can skip it.
+# error (once per tool), record it, and return non-zero so the caller skips it.
 require_tool() {
 	local tool=$1 purpose=$2
 	if (($+commands[$tool])); then
 		return 0
 	fi
-	print "!! ERROR: required tool '$tool' not found in PATH -- skipping $purpose."
-	MISSING_TOOLS+=("$tool")
+	if (( ! ${+REPORTED_MISSING[$tool]} )); then
+		print "!! ERROR: required tool '$tool' not found in PATH -- skipping $purpose."
+		MISSING_TOOLS+=("$tool")
+		REPORTED_MISSING[$tool]=1
+	fi
 	return 1
 }
 
-# Python Checks (Auto-fix basic issues, report remaining)
-if ((${#PYTHON_FILES[@]})); then
-	print "==> Python Checks"
-	if require_tool uvx "ruff formatting and linting via uvx"; then
-		uvx ruff format "${PYTHON_FILES[@]}"
-		uvx ruff check --fix --show-fixes "${PYTHON_FILES[@]}" || true
-	fi
-	if require_tool basedpyright "Python type checking"; then
-		basedpyright "${PYTHON_FILES[@]}" || true
-	fi
-fi
+# Mirrors the zsh branch of stepsFor() in format-lint.ts: exact dotfile names
+# nvim detects as zsh, plus any *.zsh file.
+is_zsh_file() {
+	local base=$1
+	case "$base" in
+	.zshrc | .zshenv | .zprofile | .zlogin | .zlogout) return 0 ;;
+	esac
+	[[ "${(L)base:e}" == zsh ]]
+}
 
-# Go Checks
-if ((${#GO_FILES[@]})); then
-	print "==> Go Checks"
-	if require_tool gofmt "Go formatting"; then
-		gofmt -w "${GO_FILES[@]}"
-	fi
-	if require_tool golangci-lint "Go linting"; then
-		golangci-lint run --fix "${GO_FILES[@]}" || true
-	fi
-fi
+# Mirrors conform's `_` fallback and the hook's default branch: strip trailing
+# spaces/tabs/vertical-tab/form-feed, keep CRLF line endings, and leave binary
+# or non-UTF-8 files alone.
+trim_trailing_whitespace() {
+	local f=$1
+	# Binary: removing NUL bytes changes the file if it contains any.
+	LC_ALL=C tr -d '\000' <"$f" | cmp -s - "$f" || return 0
+	# Invalid UTF-8: skip rather than risk rewriting it.
+	iconv -f UTF-8 -t UTF-8 "$f" >/dev/null 2>&1 || return 0
+	perl -pi -e 's/[ \t\x0b\x0c]+(?=\r?$)//' "$f"
+}
 
-# Shell Checks (sh/bash) -- formatted with shfmt.
-if ((${#SH_FILES[@]})); then
-	print "==> Shell Checks"
-	if require_tool shfmt "sh/bash formatting"; then
-		shfmt -ln=bash -w "${SH_FILES[@]}" || true
-	fi
-fi
+# Per-file dispatch. Each branch is the same sequence the hook runs for that
+# extension, with `|| true` so one failing tool doesn't stop the rest.
+check_file() {
+	local f=$1 base=${1:t} ext=${(L)1:e}
 
-# Zsh Checks -- use shfmt (format) + zsh -n (syntax).
-if ((${#ZSH_FILES[@]})); then
-	print "==> Zsh Checks"
-	if require_tool shfmt "zsh formatting"; then
-		shfmt -ln=zsh -w "${ZSH_FILES[@]}" || true
+	if is_zsh_file "$base"; then
+		print "==> Zsh: $f"
+		if require_tool shfmt "zsh formatting"; then shfmt -ln=zsh -w "$f" || true; fi
+		if require_tool zsh "zsh syntax check"; then zsh -n "$f" || true; fi
+		return
 	fi
-	# zsh -n only checks its first argument, so loop per file.
-	for zf in "${ZSH_FILES[@]}"; do
-		zsh -n "$zf" || true
-	done
-fi
 
-# Lua Checks -- format with stylua, then lint with lua-language-server.
-if ((${#LUA_FILES[@]})); then
-	print "==> Lua Checks"
-	if require_tool stylua "Lua formatting"; then
-		stylua "${LUA_FILES[@]}" || true
-	fi
-	if require_tool lua-language-server "Lua checks"; then
-		lua-language-server --check "${LUA_FILES[@]}" --checklevel=Warning || true
-	fi
-fi
+	case "$ext" in
+	py)
+		print "==> Python: $f"
+		if require_tool ruff "Python formatting and imports"; then
+			ruff check --fix --force-exclude "$f" || true
+			ruff format --force-exclude "$f" || true
+			ruff check --select I --fix --force-exclude "$f" || true
+		fi
+		if require_tool basedpyright "Python type checking"; then basedpyright "$f" || true; fi
+		;;
+	go)
+		print "==> Go: $f"
+		if require_tool goimports "Go formatting and imports"; then goimports -w "$f" || true; fi
+		if require_tool golangci-lint "Go linting"; then golangci-lint run --fix "$f" || true; fi
+		;;
+	sh | bash)
+		print "==> Shell: $f"
+		if require_tool shfmt "shell formatting"; then shfmt -w "$f" || true; fi
+		;;
+	lua)
+		print "==> Lua: $f"
+		if require_tool stylua "Lua formatting"; then stylua "$f" || true; fi
+		if require_tool lua-language-server "Lua checks"; then
+			lua-language-server --check "$f" --checklevel=Warning || true
+		fi
+		;;
+	toml)
+		print "==> TOML: $f"
+		if require_tool tombi "TOML formatting and linting"; then
+			tombi format "$f" || true
+			tombi lint --quiet "$f" || true
+		fi
+		;;
+	json | jsonc)
+		print "==> JSON: $f"
+		if require_tool prettier "JSON formatting"; then prettier --write "$f" || true; fi
+		;;
+	yml | yaml)
+		print "==> YAML: $f"
+		if require_tool prettier "YAML formatting"; then prettier --write "$f" || true; fi
+		# cfn-lint only on CloudFormation templates (same test as nvim and the hook).
+		if grep -qE "AWSTemplateFormatVersion|Type:[[:space:]]*[\"']?AWS::" "$f"; then
+			if require_tool cfn-lint "CloudFormation linting"; then cfn-lint "$f" || true; fi
+		fi
+		;;
+	md)
+		print "==> Markdown: $f"
+		if require_tool prettier "Markdown formatting"; then prettier --write "$f" || true; fi
+		if require_tool markdownlint "Markdown linting"; then markdownlint "$f" || true; fi
+		;;
+	mdx)
+		# nvim has no formatter or linter for mdx, so it only gets whitespace trimming.
+		trim_trailing_whitespace "$f"
+		;;
+	*)
+		trim_trailing_whitespace "$f"
+		;;
+	esac
+}
 
-# TOML Checks -- format and lint with tombi.
-if ((${#TOML_FILES[@]})); then
-	print "==> TOML Checks"
-	if require_tool tombi "TOML formatting and linting"; then
-		tombi format "${TOML_FILES[@]}" || true
-		tombi lint --quiet "${TOML_FILES[@]}" || true
-	fi
-fi
-
-# Prettier Checks -- format JSON, YAML, and Markdown files.
-typeset -a PRETTIER_FILES
-PRETTIER_FILES=("${JSON_FILES[@]}" "${YAML_FILES[@]}" "${MD_FILES[@]}")
-if ((${#PRETTIER_FILES[@]})); then
-	print "==> Prettier Checks"
-	if require_tool prettier "JSON/YAML/Markdown formatting"; then
-		prettier --write "${PRETTIER_FILES[@]}" || true
-	fi
-fi
+for f in "${CHANGED_FILES[@]}"; do
+	check_file "$f"
+done
 
 print "----------------------------------------"
 if ((${#MISSING_TOOLS[@]})); then
