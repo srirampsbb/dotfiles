@@ -1,4 +1,4 @@
-modelRoles: { default: cursor/claude-haiku-5-5 }
+modelRoles: { default: NAI/muse-spark-816b:medium }
 symbolPreset: nerd
 composer:
   shape: band

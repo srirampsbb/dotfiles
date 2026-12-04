@@ -13,7 +13,13 @@ config.window_decorations = "RESIZE"
 config.hide_tab_bar_if_only_one_tab = true
 
 -- Font & Colors
-config.font = wezterm.font("Hack Nerd Font")
+local fonts = {
+	"JetBrainsMono Nerd Font",
+	"Hack Nerd Font",
+}
+local idx = 1
+
+config.font = wezterm.font(fonts[idx])
 config.font_size = 15.0
 config.default_cursor_style = "SteadyBar"
 
