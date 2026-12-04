@@ -7,3 +7,4 @@ zsh/local/*
 .DS_Store*
 agents/skills/grill-me
 .agents
+*.lock
