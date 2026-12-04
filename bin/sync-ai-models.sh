@@ -33,15 +33,16 @@ jq '
   {
     "$schema": "https://pi.dev/schemas/models.schema.json",
     providers: (.providers | with_entries(
-      .value |= {
-        baseUrl: ($ENV[.baseUrlEnv] // "" | if . == "" then "${\(.baseUrlEnv)}" else . end),
+      .value |= (.baseUrlEnv as $base | {
+        baseUrl: ($ENV[$base] // "" | if . == "" then "${\($base)}" else . end),
         api: .api,
         apiKey: "${\(.apiKeyEnv)}",
         models: (.models | to_entries | map({id: .key, name: .key} + .value))
-      }
+      })
     ))
   }
-' "$SRC" >"$PI_MODELS.tmp" && mv "$PI_MODELS.tmp" "$PI_MODELS"
+' "$SRC" >"$PI_MODELS.tmp"
+mv "$PI_MODELS.tmp" "$PI_MODELS"
 echo "wrote $PI_MODELS"
 
 # Opencode: generated via python to avoid jq escaping issues; also env-only
