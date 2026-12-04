@@ -366,6 +366,10 @@ fi
 if [[ -f "$REPO/config/ai/providers.json" ]]; then
 	if [[ -x "$REPO/bin/sync-ai-models.sh" ]]; then
 		log "Syncing AI model configs from config/ai/providers.json"
+		# OPENAI_ENDPOINT etc live in zsh/local/ntnx-env.zsh (zsh-only); bootstrap runs under bash,
+		# so source it here to resolve baseUrl literals (Pi/Opencode/OMP configs need real URLs).
+		[[ -f "$REPO/zsh/local/ntnx-env.zsh" ]] && set -a && source "$REPO/zsh/local/ntnx-env.zsh" 2>/dev/null
+		set +a || true
 		"$REPO/bin/sync-ai-models.sh" || warn "sync-ai-models.sh failed"
 	else
 		warn "config/ai/providers.json exists but bin/sync-ai-models.sh not executable"
