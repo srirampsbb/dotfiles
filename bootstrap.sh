@@ -323,7 +323,16 @@ if [[ -f "$REPO/config/ai/providers.json" ]]; then
 	fi
 fi
 
-# 7 ── tooling check (nvim + OMP LSPs, formatters, linters) --------------------
+# 7 ── Mason tools (nvim LSPs/formatters) + tooling check ----------------------
+# Mason is the only installer for nvim-managed tools (e.g. marksman). Blocking
+# sync so the check below sees them; already-installed packages are skipped.
+if command -v nvim >/dev/null 2>&1; then
+	log "nvim: syncing Mason tools (MasonToolsInstallSync)"
+	nvim --headless "+MasonToolsInstallSync" +qa || warn "nvim MasonToolsInstallSync failed"
+else
+	warn "nvim not found; skipping Mason tool sync"
+fi
+
 if [[ -x "$REPO/bin/check-tooling" ]]; then
 	log "Checking nvim/OMP LSP, formatter and linter tooling"
 	"$REPO/bin/check-tooling" || warn "check-tooling reported problems (see above)"
