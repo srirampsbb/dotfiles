@@ -66,7 +66,7 @@ elif [[ "$is_rocky_rhel" == true ]]; then
 	log "Rocky/RHEL detected: using dnf"
 	# Base utilities — only install (and refresh metadata) if something is missing
 	missing_pkgs=()
-	for pkg in dnf-plugins-core curl wget git zsh util-linux-user; do
+	for pkg in dnf-plugins-core curl wget git zsh unzip util-linux-user; do
 		rpm -q "$pkg" &>/dev/null || missing_pkgs+=("$pkg")
 	done
 	if [ ${#missing_pkgs[@]} -gt 0 ]; then
@@ -180,6 +180,34 @@ elif command -v npm >/dev/null 2>&1; then
 	npm install -g prettier || warn "npm install prettier failed"
 else
 	warn "npm not found; skipping prettier"
+fi
+
+# bun: runtime omp launches. macOS gets it from the Brewfile. On Linux, unpack the
+# official release zip directly: bun.sh/install edits ~/.zshrc and ~/.bashrc, which
+# are symlinks into this repo.
+if command -v bun >/dev/null 2>&1; then
+	log "bun already installed; skipping"
+elif [[ "$OS" == "Linux" ]]; then
+	case "$(uname -m)" in
+	x86_64) bun_asset="bun-linux-x64" ;;
+	aarch64) bun_asset="bun-linux-aarch64" ;;
+	*) bun_asset="" ;;
+	esac
+	if [[ -z "$bun_asset" ]]; then
+		warn "no bun release for $(uname -m); skipping bun"
+	else
+		log "Installing bun ($bun_asset) to $HOME/.bun/bin"
+		bun_zip="$(mktemp)"
+		mkdir -p "$HOME/.bun/bin"
+		if curl -fsSL -o "$bun_zip" "https://github.com/oven-sh/bun/releases/latest/download/$bun_asset.zip" &&
+			unzip -oqj "$bun_zip" "$bun_asset/bun" -d "$HOME/.bun/bin"; then
+			chmod +x "$HOME/.bun/bin/bun"
+		else
+			warn "bun install failed"
+		fi
+		rm -f "$bun_zip"
+		export PATH="$HOME/.bun/bin:$PATH"
+	fi
 fi
 
 # omp (Oh My Pi coding agent, npm package provides the `omp` bin). Skip when any

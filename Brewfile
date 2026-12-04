@@ -21,6 +21,7 @@ brew "zsh-completions"         # zsh completion functions (FPATH)
 # --- Languages & runtimes -----------------------------------------------------
 brew "python@3.14"             # keep in sync with HOMEBREW_PYTHON_VERSION (zsh/zshrc)
 brew "node"
+brew "bun"                     # JS runtime; omp (Oh My Pi) launches it
 brew "go"
 brew "rustup"                  # provides cargo for `cargo install` tools
 brew "uv"
