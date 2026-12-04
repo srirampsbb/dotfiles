@@ -6,12 +6,10 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 let unwrapHashlineHeaderPath: (p: string) => string;
 try {
-  unwrapHashlineHeaderPath = require("@oh-my-pi/pi-coding-agent").unwrapHashlineHeaderPath;
-} catch {
   unwrapHashlineHeaderPath = require("@earendil-works/pi-coding-agent").unwrapHashlineHeaderPath;
-}
+} catch {}
 if (!unwrapHashlineHeaderPath) {
-  try { unwrapHashlineHeaderPath = require("@earendil-works/pi-coding-agent").unwrapHashlineHeaderPath; } catch {}
+  try { unwrapHashlineHeaderPath = require("@oh-my-pi/pi-coding-agent").unwrapHashlineHeaderPath; } catch {}
 }
 if (!unwrapHashlineHeaderPath) unwrapHashlineHeaderPath = (p: string) => p;
 
