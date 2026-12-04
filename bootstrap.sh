@@ -236,7 +236,9 @@ fi
 # uv
 if ! command -v uv >/dev/null 2>&1; then
 	log "Installing uv"
-	curl -LsSf https://astral.sh/uv/install.sh | sh
+	# UV_NO_MODIFY_PATH: keep uv's installer from appending to ~/.zshrc and ~/.bashrc,
+	# which are symlinks into this repo.
+	curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh
 	export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 fi
 if command -v uv >/dev/null 2>&1; then
