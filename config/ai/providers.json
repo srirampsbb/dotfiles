@@ -23,6 +23,17 @@
           ],
           "contextWindow": 1048576,
           "maxTokens": 128000
+        },
+        "ergo-1-0": {
+          "capabilities": {
+            "tools": true,
+            "input": ["text"],
+            "output": ["text"]
+          },
+          "limit": {
+            "context": 1048576,
+            "output": 128000
+          }
         }
       }
     }

@@ -1,4 +1,5 @@
 config/herdr/.plugins.lock
+config/omp/config.yml.lock
 config/herdr/herdr-client.log
 config/herdr/herdr-server.log
 config/herdr/session.json
