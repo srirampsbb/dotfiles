@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/usr/bin/env zsh
 # ------------------------------------------------------------------------------
 # bootstrap.sh — provision a machine from this dotfiles repo (macOS or Rocky Linux 8+)
 #
@@ -381,14 +381,74 @@ else
 	warn "zsh not installed"
 fi
 
+# 6b ── MCP servers (Panacea gateway) -----------------------------------------
+# config/mcp/panacea.json is the single source. It holds ${VAR} references only,
+# so no secret is written to disk: each harness reads the values from the environment
+# (JIRA_BASE_URL, JIRA_TOKEN, GITHUB_TOKEN, ...). Harnesses that read ~/.claude.json
+# (Claude CLI, and Grok via its Claude compat source) are covered by that one file.
+MCP_SRC="$REPO/config/mcp/panacea.json"
+if [[ ! -f "$MCP_SRC" ]]; then
+	warn "config/mcp/panacea.json missing; skipping MCP sync"
+elif ! command -v jq >/dev/null 2>&1; then
+	warn "jq not found; skipping MCP sync"
+else
+	# write_json <target> <jq filter> [$schema]
+	# Merges mcpServers into an existing JSON file, keeping all other keys. Writes
+	# with cat (not mv) so a symlinked target keeps its link.
+	write_json() {
+		local target="$1" filter="$2" schema="${3:-}" tmp
+		mkdir -p "$(dirname "$target")"
+		[[ -s "$target" ]] || printf '{}\n' >"$target"
+		tmp="$(mktemp)"
+		if jq --arg schema "$schema" --slurpfile src "$MCP_SRC" "$filter" "$target" >"$tmp"; then
+			cat "$tmp" >"$target"
+			log "mcp   $target"
+		else
+			warn "could not update $target (invalid JSON?)"
+		fi
+		rm -f "$tmp"
+	}
+
+	# Claude CLI user scope, and Grok (reads ~/.claude.json by default)
+	write_json "$HOME/.claude.json" \
+		'.mcpServers = ((.mcpServers // {}) + $src[0].mcpServers)'
+
+	# Pi: ~/.pi/agent/mcp.json (expands ${VAR} in env/headers)
+	write_json "$HOME/.pi/agent/mcp.json" \
+		'.mcpServers = ((.mcpServers // {}) + $src[0].mcpServers)'
+
+	# OMP: same shape, but it requires its $schema marker
+	write_json "$HOME/.omp/agent/mcp.json" \
+		'.mcpServers = ((.mcpServers // {}) + $src[0].mcpServers)
+		| if $schema != "" then .["$schema"] = $schema else . end' \
+		"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+
+	# OpenCode: "mcp" key, remote entries, and its own {env:VAR} syntax
+	write_json "$CONFIG/opencode/opencode.json" \
+		'.mcp = ((.mcp // {}) + (
+			$src[0].mcpServers
+			| walk(if type == "string" then gsub("\\$\\{(?<v>[A-Za-z_][A-Za-z0-9_]*)\\}"; "{env:\(.v)}") else . end)
+			| with_entries(.value |= ({type: "remote", url: .url}
+				+ (if .headers then {headers: .headers} else {} end)
+				# Okta OAuth for the Panacea gateway (Panacea MCP guide v7.0). Public client
+				# ID, not a secret. The callbackPort/redirectUri must match the Okta whitelist.
+				+ {oauth: {clientId: "0oa28e3w5k4RD4gE00h8", callbackPort: 19876,
+					redirectUri: "http://127.0.0.1:19876/mcp/oauth/callback",
+					scopes: ["openid", "profile", "email"]}}))
+		))'
+fi
+
 # 6 ── AI model configs (Pi + Opencode + Oh My Pi) — single source in config/ai/providers.json
 if [[ -f "$REPO/config/ai/providers.json" ]]; then
 	if [[ -x "$REPO/bin/sync-ai-models.sh" ]]; then
 		log "Syncing AI model configs from config/ai/providers.json"
 		# OPENAI_ENDPOINT etc live in zsh/local/ntnx-env.zsh (zsh-only); bootstrap runs under bash,
 		# so source it here to resolve baseUrl literals (Pi/Opencode/OMP configs need real URLs).
-		[[ -f "$REPO/zsh/local/ntnx-env.zsh" ]] && set -a && source "$REPO/zsh/local/ntnx-env.zsh" 2>/dev/null
-		set +a || true
+		# set -u is off while sourcing: the zsh-only file references vars bash doesn't define.
+		set +u
+		[[ -f "$REPO/zsh/local/ntnx-env.zsh" ]] && set -a && source "$REPO/zsh/local/ntnx-env.zsh" 2>/dev/null || true
+		set +a
+		set -u
 		"$REPO/bin/sync-ai-models.sh" || warn "sync-ai-models.sh failed"
 	else
 		warn "config/ai/providers.json exists but bin/sync-ai-models.sh not executable"

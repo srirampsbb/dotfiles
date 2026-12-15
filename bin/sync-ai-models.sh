@@ -66,7 +66,7 @@ for k, v in data["providers"].items():
         "env": [v["apiKeyEnv"]],
         # opencode does not expand {env:...} in baseURL (Route requires a literal), so write the resolved endpoint
         "settings": {"baseURL": os.environ.get(v["baseUrlEnv"]) or f"{{env:{v['baseUrlEnv']}}}", "apiKey": f"{{env:{v['apiKeyEnv']}}}"},
-        "models": {mk: {"capabilities": {"tools": True, "input": mv["input"], "output": ["text"]}, "limit": {"context": mv["contextWindow"], "output": mv["maxTokens"]}} for mk, mv in v["models"].items()}
+        "models": {mk: {"capabilities": {"tools": True, "input": mv.get("input", ["text"]), "output": ["text"]}, **({"limit": {"context": mv["contextWindow"], "output": mv["maxTokens"]}} if "contextWindow" in mv and "maxTokens" in mv else {})} for mk, mv in v["models"].items()}
     }
 # Merge: "providers" and "model" are owned by this script; keep every other key already in the file
 cfg = pathlib.Path("$OPENCODE_CFG")
