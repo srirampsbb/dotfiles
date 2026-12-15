@@ -346,15 +346,12 @@ if [[ -d "$REPO/config/wezterm" ]]; then
 	link "$CONFIG/wezterm" "$REPO/config/wezterm"
 fi
 
-# opencode — opencode.json is the only config that holds user/machine-specific state
-# (providers, mcp servers). Track it in the repo and symlink it so every harness
-# sees the same mcpServers.
+# opencode
 if [[ -L "$CONFIG/opencode" ]]; then rm -f "$CONFIG/opencode"; fi
 mkdir -p "$CONFIG/opencode"
 if [[ -f "$REPO/config/opencode/service.json" ]]; then
 	mv -f "$REPO/config/opencode/service.json" "$CONFIG/opencode/service.json" 2>/dev/null || true
 fi
-[[ -f "$REPO/config/opencode/opencode.json" ]] && link "$CONFIG/opencode/opencode.json" "$REPO/config/opencode/opencode.json"
 [[ -f "$REPO/config/opencode/cli.json" ]] && link "$CONFIG/opencode/cli.json" "$REPO/config/opencode/cli.json"
 [[ -f "$REPO/config/opencode/tui.json" ]] && link "$CONFIG/opencode/tui.json" "$REPO/config/opencode/tui.json"
 [[ -d "$REPO/config/opencode/commands" ]] && link "$CONFIG/opencode/commands" "$REPO/config/opencode/commands"
