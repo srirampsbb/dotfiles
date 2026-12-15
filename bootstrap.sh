@@ -14,6 +14,19 @@
 # ------------------------------------------------------------------------------
 set -euo pipefail
 
+# Options
+SKIP_UPDATES=false
+for arg in "$@"; do
+	case "$arg" in
+	--no-updates) SKIP_UPDATES=true ;;
+	*)
+		printf 'usage: %s [--no-updates]\n' "$0" >&2
+		printf '  --no-updates  skip OS package installs (step 2) and language package installs (step 3)\n' >&2
+		exit 2
+		;;
+	esac
+done
+
 REPO="${DOTFILES:-$HOME/.dotfiles}"
 CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}"
 OS="$(uname -s)"
@@ -51,231 +64,239 @@ log "Initialising git submodules"
 git -C "$REPO" submodule update --init --recursive
 
 # 2 ── OS packages -------------------------------------------------------------
-if [[ "$OS" == "Darwin" ]]; then
-	# Homebrew + Brewfile
-	if ! command -v brew >/dev/null 2>&1; then
-		log "Installing Homebrew"
-		NONINTERACTIVE=1 /bin/bash -c \
-			"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-	fi
-	if [[ -x /opt/homebrew/bin/brew ]]; then
-		eval "$(/opt/homebrew/bin/brew shellenv)"
-	elif [[ -x /usr/local/bin/brew ]]; then
-		eval "$(/usr/local/bin/brew shellenv)"
-	fi
-	log "Installing Homebrew bundle"
-	brew bundle --file "$REPO/Brewfile"
-elif [[ "$is_rocky_rhel" == true ]]; then
-	log "Rocky/RHEL detected: using dnf"
-	# Base utilities — only install (and refresh metadata) if something is missing
-	missing_pkgs=()
-	for pkg in dnf-plugins-core curl wget git zsh unzip util-linux-user; do
-		rpm -q "$pkg" &>/dev/null || missing_pkgs+=("$pkg")
-	done
-	if [ ${#missing_pkgs[@]} -gt 0 ]; then
-		sudo dnf -y install "${missing_pkgs[@]}"
-		sudo dnf -y makecache || true
-	else
-		log "Base packages already installed; skipping metadata refresh"
-	fi
-	# EPEL + CRB (needed for some tools on EL8)
-	if ! dnf repolist | grep -q epel 2>/dev/null; then
-		sudo dnf -y install epel-release || warn "epel-release install failed"
-	fi
-	sudo dnf config-manager --set-enabled crb 2>/dev/null || sudo dnf config-manager --set-enabled powertools 2>/dev/null || true
-
-	# Core CLI/editor tools
-	sudo dnf -y install \
-		fzf \
-		ripgrep \
-		jq \
-		fd-find \
-		neovim \
-		libtree-sitter \
-		git \
-		python3 \
-		nodejs \
-		npm \
-		go \
-		gcc \
-		gcc-c++ \
-		make \
-		pkgconfig \
-		openssl-devel \
-		libgit2-devel \
-		zlib-devel ||
-		warn "some dnf packages failed"
-
-	# bat/eza may not be in base EL8 repos; try EPEL/COPR lightly or skip (can use cargo)
-	sudo dnf -y install bat eza 2>/dev/null || log "bat/eza not in repos (will try cargo if needed)"
-
-	# gh (GitHub CLI) on EL8: often available via gh repo or EPEL in newer streams; try
-	if ! command -v gh >/dev/null 2>&1; then
-		log "Attempting to install GitHub CLI (gh)"
-		sudo dnf -y config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo 2>/dev/null || true
-		sudo dnf -y install gh 2>/dev/null || warn "gh install via repo failed (optional)"
-	fi
-
-	# yazi: not always in EL8 repos; skip here (can be installed via cargo/binary later)
-	command -v yazi >/dev/null 2>&1 || log "yazi not found (optional; install via cargo or release if desired)"
-
-	# Ensure fd binary name matches expectations (fd-find -> fd)
-	if command -v fd-find >/dev/null 2>&1 && ! command -v fd >/dev/null 2>&1; then
-		mkdir -p "$HOME/.local/bin"
-		ln -sf "$(command -v fd-find)" "$HOME/.local/bin/fd"
-		export PATH="$HOME/.local/bin:$PATH"
-		log "linked fd-find -> $HOME/.local/bin/fd"
-	fi
-
-	# Nerd Fonts on Linux: SSH clients render fonts locally (remote just sends
-	# codepoints), so this is optional — but harmless and useful for local
-	# console/VNC, yazi image previews that rasterize server-side, etc.
-	# macOS installs these via Brewfile casks; here we fetch the zip directly.
-	if fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd Font"; then
-		log "JetBrainsMono Nerd Font already installed"
-	else
-		log "Installing JetBrainsMono Nerd Font (Linux)"
-		tmpdir="$(mktemp -d)"
-		# shellcheck disable=SC2064
-		trap "rm -rf '$tmpdir'" RETURN 2>/dev/null || trap "rm -rf $tmpdir" EXIT
-		if curl -fsSL -o "$tmpdir/JetBrainsMono.zip" \
-			"https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" 2>/dev/null &&
-			unzip -oq "$tmpdir/JetBrainsMono.zip" -d "$HOME/.local/share/fonts/JetBrainsMonoNerdFont" 2>/dev/null; then
-			fc-cache -f "$HOME/.local/share/fonts" >/dev/null 2>&1 || true
-			log "JetBrainsMono Nerd Font installed to ~/.local/share/fonts/JetBrainsMonoNerdFont"
-		else
-			warn "JetBrainsMono Nerd Font install failed (network/unzip); optional — re-run bootstrap to retry"
-		fi
-		rm -rf "$tmpdir"
-		trap - RETURN 2>/dev/null || trap - EXIT 2>/dev/null || true
-	fi
-
-	# wezterm GUI cask only applies on macOS
-	log "Skipping wezterm cask on Linux (install locally on macOS via Brewfile)"
+if [[ "$SKIP_UPDATES" == true ]]; then
+	log "--no-updates: skipping OS package installs"
 else
-	warn "Unsupported OS '$OS' — treating as best-effort (no native pkg manager configured)"
+	if [[ "$OS" == "Darwin" ]]; then
+		# Homebrew + Brewfile
+		if ! command -v brew >/dev/null 2>&1; then
+			log "Installing Homebrew"
+			NONINTERACTIVE=1 /bin/bash -c \
+				"$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+		fi
+		if [[ -x /opt/homebrew/bin/brew ]]; then
+			eval "$(/opt/homebrew/bin/brew shellenv)"
+		elif [[ -x /usr/local/bin/brew ]]; then
+			eval "$(/usr/local/bin/brew shellenv)"
+		fi
+		log "Installing Homebrew bundle"
+		brew bundle --file "$REPO/Brewfile"
+	elif [[ "$is_rocky_rhel" == true ]]; then
+		log "Rocky/RHEL detected: using dnf"
+		# Base utilities — only install (and refresh metadata) if something is missing
+		missing_pkgs=()
+		for pkg in dnf-plugins-core curl wget git zsh unzip util-linux-user; do
+			rpm -q "$pkg" &>/dev/null || missing_pkgs+=("$pkg")
+		done
+		if [ ${#missing_pkgs[@]} -gt 0 ]; then
+			sudo dnf -y install "${missing_pkgs[@]}"
+			sudo dnf -y makecache || true
+		else
+			log "Base packages already installed; skipping metadata refresh"
+		fi
+		# EPEL + CRB (needed for some tools on EL8)
+		if ! dnf repolist | grep -q epel 2>/dev/null; then
+			sudo dnf -y install epel-release || warn "epel-release install failed"
+		fi
+		sudo dnf config-manager --set-enabled crb 2>/dev/null || sudo dnf config-manager --set-enabled powertools 2>/dev/null || true
+
+		# Core CLI/editor tools
+		sudo dnf -y install \
+			fzf \
+			ripgrep \
+			jq \
+			fd-find \
+			neovim \
+			libtree-sitter \
+			git \
+			python3 \
+			nodejs \
+			npm \
+			go \
+			gcc \
+			gcc-c++ \
+			make \
+			pkgconfig \
+			openssl-devel \
+			libgit2-devel \
+			zlib-devel ||
+			warn "some dnf packages failed"
+
+		# bat/eza may not be in base EL8 repos; try EPEL/COPR lightly or skip (can use cargo)
+		sudo dnf -y install bat eza 2>/dev/null || log "bat/eza not in repos (will try cargo if needed)"
+
+		# gh (GitHub CLI) on EL8: often available via gh repo or EPEL in newer streams; try
+		if ! command -v gh >/dev/null 2>&1; then
+			log "Attempting to install GitHub CLI (gh)"
+			sudo dnf -y config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo 2>/dev/null || true
+			sudo dnf -y install gh 2>/dev/null || warn "gh install via repo failed (optional)"
+		fi
+
+		# yazi: not always in EL8 repos; skip here (can be installed via cargo/binary later)
+		command -v yazi >/dev/null 2>&1 || log "yazi not found (optional; install via cargo or release if desired)"
+
+		# Ensure fd binary name matches expectations (fd-find -> fd)
+		if command -v fd-find >/dev/null 2>&1 && ! command -v fd >/dev/null 2>&1; then
+			mkdir -p "$HOME/.local/bin"
+			ln -sf "$(command -v fd-find)" "$HOME/.local/bin/fd"
+			export PATH="$HOME/.local/bin:$PATH"
+			log "linked fd-find -> $HOME/.local/bin/fd"
+		fi
+
+		# Nerd Fonts on Linux: SSH clients render fonts locally (remote just sends
+		# codepoints), so this is optional — but harmless and useful for local
+		# console/VNC, yazi image previews that rasterize server-side, etc.
+		# macOS installs these via Brewfile casks; here we fetch the zip directly.
+		if fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd Font"; then
+			log "JetBrainsMono Nerd Font already installed"
+		else
+			log "Installing JetBrainsMono Nerd Font (Linux)"
+			tmpdir="$(mktemp -d)"
+			# shellcheck disable=SC2064
+			trap "rm -rf '$tmpdir'" RETURN 2>/dev/null || trap "rm -rf $tmpdir" EXIT
+			if curl -fsSL -o "$tmpdir/JetBrainsMono.zip" \
+				"https://github.com/ryanoasis/nerd-fonts/releases/latest/download/JetBrainsMono.zip" 2>/dev/null &&
+				unzip -oq "$tmpdir/JetBrainsMono.zip" -d "$HOME/.local/share/fonts/JetBrainsMonoNerdFont" 2>/dev/null; then
+				fc-cache -f "$HOME/.local/share/fonts" >/dev/null 2>&1 || true
+				log "JetBrainsMono Nerd Font installed to ~/.local/share/fonts/JetBrainsMonoNerdFont"
+			else
+				warn "JetBrainsMono Nerd Font install failed (network/unzip); optional — re-run bootstrap to retry"
+			fi
+			rm -rf "$tmpdir"
+			trap - RETURN 2>/dev/null || trap - EXIT 2>/dev/null || true
+		fi
+
+		# wezterm GUI cask only applies on macOS
+		log "Skipping wezterm cask on Linux (install locally on macOS via Brewfile)"
+	else
+		warn "Unsupported OS '$OS' — treating as best-effort (no native pkg manager configured)"
+	fi
 fi
 
 # 3 ── language packages -------------------------------------------------------
-# Ensure cargo via rustup if missing (works cross-OS)
-if ! command -v cargo >/dev/null 2>&1; then
-	if command -v rustup >/dev/null 2>&1; then
-		log "rustup found; sourcing env"
-		# shellcheck disable=SC1090
-		source "$HOME/.cargo/env" 2>/dev/null || true
-	else
-		log "Installing rustup (Rust toolchain)"
-		curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-		# shellcheck disable=SC1090
-		source "$HOME/.cargo/env"
-	fi
-fi
-# Install cargo tools (compiles from source, may take 5–10 minutes)
-if command -v cargo >/dev/null 2>&1; then
-	log "cargo: shuck-cli, zoxide, tree-sitter-cli (compiling from source — this may take a while)"
-	cargo install shuck-cli zoxide tree-sitter-cli || warn "some cargo packages failed (maybe already installed)"
+if [[ "$SKIP_UPDATES" == true ]]; then
+	log "--no-updates: skipping language package installs"
 else
-	warn "cargo not found; skipping cargo packages"
-fi
-
-GO_MIN="1.26.0"
-if command -v go >/dev/null 2>&1; then
-	go_ver="$(go env GOVERSION | sed 's/^go//')"
-	# Version is sufficient when GO_MIN sorts first (or equal) against the installed version
-	if [[ "$(printf '%s\n%s\n' "$GO_MIN" "$go_ver" | sort -V | head -1)" == "$GO_MIN" ]]; then
-		log "go: installing shfmt, goimports and golangci-lint"
-		# Non-fatal so one failure doesn't abort bootstrap
-		go install mvdan.cc/sh/v3/cmd/shfmt@latest || warn "go install shfmt failed"
-		go install golang.org/x/tools/cmd/goimports@latest || warn "go install goimports failed"
-		go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest || warn "go install golangci-lint failed"
-	else
-		warn "go $go_ver is older than required $GO_MIN; skipping shfmt and golangci-lint (upgrade Go and re-run)"
-	fi
-else
-	warn "go not found; skipping shfmt and golangci-lint"
-fi
-
-if command -v prettier >/dev/null 2>&1; then
-	log "prettier already installed; skipping"
-elif command -v npm >/dev/null 2>&1; then
-	log "npm: installing prettier"
-	npm install -g prettier || warn "npm install prettier failed"
-else
-	warn "npm not found; skipping prettier"
-fi
-
-# bun: runtime omp launches. macOS gets it from the Brewfile. On Linux, unpack the
-# official release zip directly: bun.sh/install edits ~/.zshrc and ~/.bashrc, which
-# are symlinks into this repo.
-if command -v bun >/dev/null 2>&1; then
-	log "bun already installed; skipping"
-elif [[ "$OS" == "Linux" ]]; then
-	case "$(uname -m)" in
-	x86_64) bun_asset="bun-linux-x64" ;;
-	aarch64) bun_asset="bun-linux-aarch64" ;;
-	*) bun_asset="" ;;
-	esac
-	if [[ -z "$bun_asset" ]]; then
-		warn "no bun release for $(uname -m); skipping bun"
-	else
-		log "Installing bun ($bun_asset) to $HOME/.bun/bin"
-		bun_zip="$(mktemp)"
-		mkdir -p "$HOME/.bun/bin"
-		if curl -fsSL -o "$bun_zip" "https://github.com/oven-sh/bun/releases/latest/download/$bun_asset.zip" &&
-			unzip -oqj "$bun_zip" "$bun_asset/bun" -d "$HOME/.bun/bin"; then
-			chmod +x "$HOME/.bun/bin/bun"
+	# Ensure cargo via rustup if missing (works cross-OS)
+	if ! command -v cargo >/dev/null 2>&1; then
+		if command -v rustup >/dev/null 2>&1; then
+			log "rustup found; sourcing env"
+			# shellcheck disable=SC1090
+			source "$HOME/.cargo/env" 2>/dev/null || true
 		else
-			warn "bun install failed"
+			log "Installing rustup (Rust toolchain)"
+			curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+			# shellcheck disable=SC1090
+			source "$HOME/.cargo/env"
 		fi
-		rm -f "$bun_zip"
-		export PATH="$HOME/.bun/bin:$PATH"
 	fi
-fi
+	# Install cargo tools (compiles from source, may take 5–10 minutes)
+	if command -v cargo >/dev/null 2>&1; then
+		log "cargo: shuck-cli, zoxide, tree-sitter-cli (compiling from source — this may take a while)"
+		cargo install shuck-cli zoxide tree-sitter-cli || warn "some cargo packages failed (maybe already installed)"
+	else
+		warn "cargo not found; skipping cargo packages"
+	fi
 
-# omp (Oh My Pi coding agent, npm package provides the `omp` bin). Skip when any
-# omp is already on PATH so an existing install (e.g. `omp update`) isn't clobbered.
-if command -v omp >/dev/null 2>&1; then
-	log "omp already installed ($(omp --version 2>/dev/null || echo unknown)); skipping"
-elif command -v npm >/dev/null 2>&1; then
-	log "npm: installing omp (@oh-my-pi/pi-coding-agent)"
-	npm install -g @oh-my-pi/pi-coding-agent || warn "npm install omp failed"
-else
-	warn "npm not found; skipping omp"
-fi
-
-if command -v stylua >/dev/null 2>&1; then
-	log "stylua already installed; skipping"
-elif command -v cargo >/dev/null 2>&1; then
-	log "cargo: installing latest stylua"
-	cargo install stylua || warn "cargo install stylua failed"
-else
-	warn "cargo not found; skipping stylua"
-fi
-
-# uv
-if ! command -v uv >/dev/null 2>&1; then
-	log "Installing uv"
-	# UV_NO_MODIFY_PATH: keep uv's installer from appending to ~/.zshrc and ~/.bashrc,
-	# which are symlinks into this repo.
-	curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh
-	export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-fi
-if command -v uv >/dev/null 2>&1; then
-	for tool in basedpyright ruff cfn-lint tombi; do
-		# uv errors when the executable already exists, so skip before calling it
-		if command -v "$tool" >/dev/null 2>&1; then
-			log "uv tool: $tool already installed; skipping"
-			continue
+	GO_MIN="1.26.0"
+	if command -v go >/dev/null 2>&1; then
+		go_ver="$(go env GOVERSION | sed 's/^go//')"
+		# Version is sufficient when GO_MIN sorts first (or equal) against the installed version
+		if [[ "$(printf '%s\n%s\n' "$GO_MIN" "$go_ver" | sort -V | head -1)" == "$GO_MIN" ]]; then
+			log "go: installing shfmt, goimports and golangci-lint"
+			# Non-fatal so one failure doesn't abort bootstrap
+			go install mvdan.cc/sh/v3/cmd/shfmt@latest || warn "go install shfmt failed"
+			go install golang.org/x/tools/cmd/goimports@latest || warn "go install goimports failed"
+			go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest || warn "go install golangci-lint failed"
+		else
+			warn "go $go_ver is older than required $GO_MIN; skipping shfmt and golangci-lint (upgrade Go and re-run)"
 		fi
-		log "uv tool: $tool"
-		uv tool install "$tool" || warn "uv tool install $tool failed"
-	done
-else
-	warn "uv not found; skipping uv tools"
-fi
+	else
+		warn "go not found; skipping shfmt and golangci-lint"
+	fi
 
-# Ensure common bin dirs in PATH for future shells
-mkdir -p "$HOME/.local/bin" "$HOME/.cargo/bin"
+	if command -v prettier >/dev/null 2>&1; then
+		log "prettier already installed; skipping"
+	elif command -v npm >/dev/null 2>&1; then
+		log "npm: installing prettier"
+		npm install -g prettier || warn "npm install prettier failed"
+	else
+		warn "npm not found; skipping prettier"
+	fi
+
+	# bun: runtime omp launches. macOS gets it from the Brewfile. On Linux, unpack the
+	# official release zip directly: bun.sh/install edits ~/.zshrc and ~/.bashrc, which
+	# are symlinks into this repo.
+	if command -v bun >/dev/null 2>&1; then
+		log "bun already installed; skipping"
+	elif [[ "$OS" == "Linux" ]]; then
+		case "$(uname -m)" in
+		x86_64) bun_asset="bun-linux-x64" ;;
+		aarch64) bun_asset="bun-linux-aarch64" ;;
+		*) bun_asset="" ;;
+		esac
+		if [[ -z "$bun_asset" ]]; then
+			warn "no bun release for $(uname -m); skipping bun"
+		else
+			log "Installing bun ($bun_asset) to $HOME/.bun/bin"
+			bun_zip="$(mktemp)"
+			mkdir -p "$HOME/.bun/bin"
+			if curl -fsSL -o "$bun_zip" "https://github.com/oven-sh/bun/releases/latest/download/$bun_asset.zip" &&
+				unzip -oqj "$bun_zip" "$bun_asset/bun" -d "$HOME/.bun/bin"; then
+				chmod +x "$HOME/.bun/bin/bun"
+			else
+				warn "bun install failed"
+			fi
+			rm -f "$bun_zip"
+			export PATH="$HOME/.bun/bin:$PATH"
+		fi
+	fi
+
+	# omp (Oh My Pi coding agent, npm package provides the `omp` bin). Skip when any
+	# omp is already on PATH so an existing install (e.g. `omp update`) isn't clobbered.
+	if command -v omp >/dev/null 2>&1; then
+		log "omp already installed ($(omp --version 2>/dev/null || echo unknown)); skipping"
+	elif command -v npm >/dev/null 2>&1; then
+		log "npm: installing omp (@oh-my-pi/pi-coding-agent)"
+		npm install -g @oh-my-pi/pi-coding-agent || warn "npm install omp failed"
+	else
+		warn "npm not found; skipping omp"
+	fi
+
+	if command -v stylua >/dev/null 2>&1; then
+		log "stylua already installed; skipping"
+	elif command -v cargo >/dev/null 2>&1; then
+		log "cargo: installing latest stylua"
+		cargo install stylua || warn "cargo install stylua failed"
+	else
+		warn "cargo not found; skipping stylua"
+	fi
+
+	# uv
+	if ! command -v uv >/dev/null 2>&1; then
+		log "Installing uv"
+		# UV_NO_MODIFY_PATH: keep uv's installer from appending to ~/.zshrc and ~/.bashrc,
+		# which are symlinks into this repo.
+		curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh
+		export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+	fi
+	if command -v uv >/dev/null 2>&1; then
+		for tool in basedpyright ruff cfn-lint tombi; do
+			# uv errors when the executable already exists, so skip before calling it
+			if command -v "$tool" >/dev/null 2>&1; then
+				log "uv tool: $tool already installed; skipping"
+				continue
+			fi
+			log "uv tool: $tool"
+			uv tool install "$tool" || warn "uv tool install $tool failed"
+		done
+	else
+		warn "uv not found; skipping uv tools"
+	fi
+
+	# Ensure common bin dirs in PATH for future shells
+	mkdir -p "$HOME/.local/bin" "$HOME/.cargo/bin"
+fi
 
 # 4 ── symlinks (Option A) -----------------------------------------------------
 link() { # link <target> <source>
