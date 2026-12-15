@@ -1,0 +1,16 @@
+{
+  "mcp": {
+    "servers": {
+      "jira": {
+        "type": "local",
+        "command": [
+          "/home/sriram.ravichandran/.dotfiles/bin/jira-mcp"
+        ],
+        "environment": {
+          "JIRA_URL": "{env:JIRA_BASE_URL}",
+          "JIRA_PERSONAL_TOKEN": "{env:JIRA_TOKEN}"
+        }
+      }
+    }
+  }
+}
