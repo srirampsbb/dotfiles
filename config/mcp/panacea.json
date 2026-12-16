@@ -1,13 +1,7 @@
 {
   "mcpServers": {
-    "jita": {
-      "url": "https://panacea-mcp-aigw.gamma.p10y.ntnxdpro.com/mcp/okta/jita"
-    },
     "jenkins": {
       "url": "https://panacea-mcp-aigw.gamma.p10y.ntnxdpro.com/mcp/okta/jenkins"
-    },
-    "nurag": {
-      "url": "https://panacea-mcp-aigw.gamma.p10y.ntnxdpro.com/mcp/okta/nurag"
     },
     "github": {
       "url": "https://panacea-mcp-aigw.gamma.p10y.ntnxdpro.com/mcp/okta/github",
@@ -39,31 +33,11 @@
         "X-Atlassian-Confluence-Url": "https://confluence.eng.nutanix.com:8443/"
       }
     },
-    "slack": {
-      "url": "https://panacea-mcp-aigw.gamma.p10y.ntnxdpro.com/mcp/okta/slack",
-      "headers": {
-        "X-Slack-Bot-Token": "${SLACK_BOT_TOKEN}"
-      }
-    },
     "nugerrit": {
       "url": "https://panacea-mcp-aigw.gamma.p10y.ntnxdpro.com/mcp/okta/nugerrit",
       "headers": {
         "X-Nugerrit-Http-Username": "${GERRIT_USER}",
         "X-Nugerrit-Http-Token": "${GERRIT_HTTP_TOKEN}"
-      }
-    },
-    "diamond": {
-      "url": "https://panacea-mcp-aigw.gamma.p10y.ntnxdpro.com/mcp/okta/diamond",
-      "headers": {
-        "X-Diamond-User": "${DIAMOND_USER}",
-        "X-Diamond-Password": "${DIAMOND_PASSWORD}"
-      }
-    },
-    "live-debug": {
-      "url": "https://panacea-mcp-aigw.gamma.p10y.ntnxdpro.com/mcp/okta/live-debug",
-      "headers": {
-        "X-Live-Debug-User": "${LIVE_DEBUG_USER}",
-        "X-Live-Debug-Password": "${LIVE_DEBUG_PASSWORD}"
       }
     }
   }

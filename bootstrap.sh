@@ -435,12 +435,17 @@ else
 		'.mcpServers = ((.mcpServers // {}) + $src[0].mcpServers)'
 
 	# Pi: ~/.pi/agent/mcp.json (expands ${VAR} in env/headers)
+	# Panacea OAuth uses the Okta client and redirect that opencode uses (its
+	# whitelisted callback path), so pi must send the same callbackUrl.
 	write_json "$HOME/.pi/agent/mcp.json" \
-		'.mcpServers = ((.mcpServers // {}) + $src[0].mcpServers)'
+		'.mcpServers = ((.mcpServers // {}) + ($src[0].mcpServers
+			| with_entries(if .value.url then .value.oauth = {clientId: "0oa28e3w5k4RD4gE00h8", callbackPort: 19876, callbackUrl: "http://127.0.0.1:19876/mcp/oauth/callback"} else . end)))'
 
-	# OMP: same shape, but it requires its $schema marker
+	# OMP: same shape, but it requires its $schema marker. Same Okta client and
+	# whitelisted redirect as the pi and OpenCode entries.
 	write_json "$HOME/.omp/agent/mcp.json" \
-		'.mcpServers = ((.mcpServers // {}) + $src[0].mcpServers)
+		'.mcpServers = ((.mcpServers // {}) + ($src[0].mcpServers
+			| with_entries(if .value.url then .value |= (. + {type: "http", oauth: {clientId: "0oa28e3w5k4RD4gE00h8", callbackPort: 19876, redirectUri: "http://127.0.0.1:19876/mcp/oauth/callback"}}) else . end)))
 		| if $schema != "" then .["$schema"] = $schema else . end' \
 		"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
 
@@ -457,6 +462,40 @@ else
 					redirectUri: "http://127.0.0.1:19876/mcp/oauth/callback",
 					scopes: ["openid", "profile", "email"]}}))
 		))'
+
+	# Grok: [mcp_servers.<name>] tables in ~/.grok/config.toml. These override the
+	# ~/.claude.json entries of the same name and add the Okta OAuth block that
+	# Grok needs to sign in (fixed client ID and callback port). Only the MCP tables
+	# are regenerated; every other section of config.toml is kept as is.
+	GROK_CFG="$HOME/.grok/config.toml"
+	GROK_OAUTH='clientId = "0oa28e3w5k4RD4gE00h8", callbackPort = 19876, redirectHost = "127.0.0.1", scopes = ["openid", "profile", "email"]'
+	mkdir -p "$(dirname "$GROK_CFG")"
+	[[ -f "$GROK_CFG" ]] || : >"$GROK_CFG"
+	grok_keep="$(mktemp)"
+	grok_tmp="$(mktemp)"
+	# Drop existing [mcp_servers...] tables, keep everything else.
+	# Trailing blank lines are stripped so repeated runs do not grow the file.
+	awk '/^\[mcp_servers[].]/ {skip = 1; next} /^\[/ {skip = 0} !skip' "$GROK_CFG" |
+		sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' >"$grok_keep"
+	if jq -r --arg oauth "$GROK_OAUTH" '
+		.mcpServers | to_entries[] | . as $e
+		| "",
+		  "[mcp_servers.\($e.key)]",
+		  "url = \"\($e.value.url)\"",
+		  "enabled = true",
+		  "oauth = { \($oauth) }",
+		  (if $e.value.headers then
+		     "",
+		     "[mcp_servers.\($e.key).headers]",
+		     ($e.value.headers | to_entries[] | "\"\(.key)\" = \"\(.value)\"")
+		   else empty end)
+	' "$MCP_SRC" >>"$grok_keep.gen" && cat "$grok_keep" "$grok_keep.gen" >"$grok_tmp"; then
+		cat "$grok_tmp" >"$GROK_CFG"
+		log "mcp   $GROK_CFG"
+	else
+		warn "could not update $GROK_CFG"
+	fi
+	rm -f "$grok_keep" "$grok_keep.gen" "$grok_tmp"
 fi
 
 # 6 ── AI model configs (Pi + Opencode + Oh My Pi) — single source in config/ai/providers.json
