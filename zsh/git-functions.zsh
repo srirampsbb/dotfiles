@@ -20,7 +20,7 @@ link-agent-files() {
 #
 # Parses a Gerrit change URL like:
 #   https://nugerrit.ntnxdpro.com/c/main/+/592326
-# and creates a new worktree under ~/code/worktrees with a local branch.
+# and creates a new worktree under ~/work/worktrees with a local branch.
 #
 # Usage:
 #   checkout-gerrit-cr <gerrit-change-url>
@@ -36,13 +36,13 @@ Usage:
   checkout-gerrit-cr <gerrit-change-url>
 
 Creates a new git worktree containing the given Gerrit Change Request (CR).
-The repo must be checked out under ~/code/repos (matched by Gerrit project name).
+The repo must be available as a bare repo under ~/work/.bare (matched by Gerrit project name).
 
 The change URL must look like:
   https://nugerrit.ntnxdpro.com/c/<repo>/+/<change-number>
 
 The worktree will be created under:
-  ~/code/worktrees/<repo>-cr<change-number>
+  ~/work/worktrees/<repo>-cr<change-number>
 
 A local branch named 'cr-<change-number>' is created from the fetched patch set.
 EOF
@@ -90,17 +90,16 @@ EOF
 	local last_two=${change_num: -2}
 	local ref_base="refs/changes/$last_two/$change_num"
 
-	local worktrees_root="$HOME/code/worktrees"
+	local worktrees_root="$HOME/work/worktrees"
 	local target_path="$worktrees_root/${repo}-cr${change_num}"
 	local branch_name="cr-${change_num}"
 
-	# Find the local clone of this repo under ~/code/repos by matching the
+	# Find the bare repo under ~/work/.bare by matching the
 	# Gerrit project name (last path segment of origin) against the CR URL.
-	local repos_root="$HOME/code/repos"
+	local bare_root="$HOME/work/.bare"
 	local repo_path=""
 	local candidate origin_url origin_name
 	while IFS= read -r candidate; do
-		candidate="${candidate%/.git}"
 		origin_url="$(git -C "$candidate" remote get-url origin 2>/dev/null)" || continue
 		origin_name="${origin_url%/}"
 		origin_name="${origin_name%.git}"
@@ -109,10 +108,10 @@ EOF
 			repo_path="$candidate"
 			break
 		fi
-	done < <(find "$repos_root" -name .git -prune 2>/dev/null)
+	done < <(find "$bare_root" -maxdepth 1 -type d -name "*.git" 2>/dev/null)
 
 	if [[ -z "$repo_path" ]]; then
-		echo "❌ Error: Repo '$repo' is not checked out in $repos_root."
+		echo "❌ Error: Repo '$repo' is not found in $bare_root."
 		return 1
 	fi
 
@@ -205,19 +204,331 @@ EOF
 	fi
 }
 
-# Prevent alias/function name collisions during shell reload.
-unalias cdr cdw gwo gwa gwl gws gwr gbs gpush cocr 2>/dev/null
+# Checkout a GitHub PR in a new worktree
+#
+# Parses a GitHub PR URL like:
+#   https://github.com/<owner>/<repo>/pull/<number>
+# and creates a new worktree under ~/work/worktrees with a local branch
+# tracking the PR head branch.
+#
+# Usage:
+#   checkout-github-pr <github-pr-url>
+#
+# Examples:
+#   checkout-github-pr "https://github.com/nutanix-core/nc2-altura/pull/123"
+checkout-github-pr() {
+	setopt localoptions noxtrace
 
-# Alias for checkout-gerrit-cr
-alias cocr='checkout-gerrit-cr'
+	if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
+		cat <<'EOF'
+Usage:
+  checkout-github-pr <github-pr-url>
+
+Creates a new git worktree containing the given GitHub Pull Request.
+The repo must be available as a bare repo under ~/work/.bare (matched by
+owner/repo from the URL).
+
+The PR URL must look like:
+  https://github.com/<owner>/<repo>/pull/<number>
+
+The worktree will be created under:
+  ~/work/worktrees/<repo>-pr<number>
+
+A local branch tracking the PR head branch is created.
+
+Fork PRs are fetched via refs/pull/<number>/head and checked out as
+'pr-<number>' (no upstream tracking).
+EOF
+		return 1
+	fi
+
+	local url="$1"
+
+	if [[ "$url" != *github.com/* ]]; then
+		echo "❌ Error: URL does not look like a GitHub URL."
+		echo "   Expected: https://github.com/<owner>/<repo>/pull/<number>"
+		return 1
+	fi
+
+	if ! command -v jq >/dev/null 2>&1; then
+		echo "❌ Error: 'jq' is required but was not found in PATH."
+		return 1
+	fi
+
+	# Extract owner, repo, PR number from URL
+	local url_path owner repo pr_num
+	url_path="$(echo "$url" | sed -E 's#.*github\.com[:/]+##')"
+	owner="$(echo "$url_path" | cut -d'/' -f1)"
+	repo="$(echo "$url_path" | cut -d'/' -f2 | sed 's/\.git$//')"
+	pr_num="$(echo "$url" | grep -oE 'pull/[0-9]+' | grep -oE '[0-9]+' | tail -1)"
+	if [[ -z "$pr_num" ]]; then
+		pr_num="$(echo "$url" | grep -oE '[0-9]+' | tail -1)"
+	fi
+
+	if [[ -z "$owner" || -z "$repo" || -z "$pr_num" ]]; then
+		echo "❌ Error: Could not parse owner, repo and PR number from URL."
+		echo "   URL: $url"
+		return 1
+	fi
+
+	local bare_root="$HOME/work/.bare"
+	local worktrees_root="$HOME/work/worktrees"
+	local repo_slug="$repo"
+	local target_path="$worktrees_root/${repo_slug}-pr${pr_num}"
+
+	# Find bare repo matching owner/repo (full) or repo short name fallback
+	local repo_path=""
+	local candidate origin_url normalized
+	while IFS= read -r candidate; do
+		origin_url="$(git -C "$candidate" remote get-url origin 2>/dev/null)" || continue
+		normalized="$(echo "$origin_url" | sed -E 's#.*github\.com[:/]##' | sed 's#\.git$##')"
+		normalized="${normalized,,}"
+		if [[ "$normalized" == "${owner,,}/${repo,,}" ]]; then
+			repo_path="$candidate"
+			break
+		fi
+	done < <(find "$bare_root" -maxdepth 1 -type d -name "*.git" 2>/dev/null)
+
+	# Fallback: match by repo short name only
+	if [[ -z "$repo_path" ]]; then
+		while IFS= read -r candidate; do
+			origin_url="$(git -C "$candidate" remote get-url origin 2>/dev/null)" || continue
+			normalized="$(echo "$origin_url" | sed -E 's#.*github\.com[:/]##' | sed 's#\.git$##')"
+			normalized="${normalized:t}"
+			normalized="${normalized,,}"
+			if [[ "$normalized" == "${repo,,}" ]]; then
+				repo_path="$candidate"
+				break
+			fi
+		done < <(find "$bare_root" -maxdepth 1 -type d -name "*.git" 2>/dev/null)
+	fi
+
+	if [[ -z "$repo_path" ]]; then
+		echo "❌ Error: Repo '${owner}/${repo}' is not found in $bare_root."
+		echo "   Checked owner/repo and short name '${repo}'."
+		return 1
+	fi
+
+	if [[ -e "$target_path" || -L "$target_path" ]]; then
+		echo "❌ Error: Worktree path '$target_path' already exists."
+		return 1
+	fi
+
+	# Fetch PR metadata via gh (preferred) or fallback to unauthenticated API
+	local head_branch="" head_sha="" head_repo_full="" base_branch=""
+	local pr_json=""
+	if command -v gh >/dev/null 2>&1; then
+		if pr_json="$(gh api "repos/${owner}/${repo}/pulls/${pr_num}" 2>&1)"; then
+			head_branch="$(printf '%s' "$pr_json" | jq -r '.head.ref // empty' 2>/dev/null)"
+			head_sha="$(printf '%s' "$pr_json" | jq -r '.head.sha // empty' 2>/dev/null)"
+			head_repo_full="$(printf '%s' "$pr_json" | jq -r '.head.repo.full_name // empty' 2>/dev/null)"
+			base_branch="$(printf '%s' "$pr_json" | jq -r '.base.ref // empty' 2>/dev/null)"
+		else
+			echo "⚠️  gh api failed for PR ${owner}/${repo}#${pr_num}: $pr_json"
+		fi
+	fi
+
+	if [[ -z "$head_branch" ]]; then
+		echo "⚠️  Could not determine PR head branch via GitHub API, falling back to pull/<num>/head."
+		head_branch="pr-${pr_num}"
+		head_repo_full="fork"
+	fi
+
+	local local_branch="$head_branch"
+	local is_fork=0
+	if [[ -n "$head_repo_full" && "${head_repo_full,,}" != "${owner,,}/${repo,,}" ]]; then
+		is_fork=1
+		local_branch="pr-${pr_num}"
+	fi
+
+	# Check for duplicate branch across existing worktrees
+	local existing
+	existing="$(git -C "$repo_path" worktree list --porcelain 2>/dev/null | grep -Fx "branch refs/heads/$local_branch")"
+	if [[ -n "$existing" ]]; then
+		echo "❌ Error: Branch '$local_branch' is already checked out in a worktree."
+		return 1
+	fi
+
+	echo "🔄 Fetching PR #${pr_num} from GitHub (${owner}/${repo})..."
+	if [[ -n "$base_branch" ]]; then
+		echo "   Base: $base_branch  Head: $head_branch (${head_repo_full})"
+	else
+		echo "   Head: $head_branch (${head_repo_full})"
+	fi
+
+	local fetch_output=""
+	local source_ref=""
+	if (( is_fork )); then
+		echo "   Fork PR — fetching via refs/pull/${pr_num}/head..."
+		source_ref="$local_branch"
+		if ! fetch_output="$(git -C "$repo_path" fetch origin "pull/${pr_num}/head:${local_branch}" 2>&1)"; then
+			echo "❌ Error: Failed to fetch 'pull/${pr_num}/head' from origin."
+			echo "$fetch_output"
+			return 1
+		fi
+	else
+		source_ref="$head_branch"
+		if ! fetch_output="$(git -C "$repo_path" fetch origin "${head_branch}:${head_branch}" 2>&1)"; then
+			echo "❌ Error: Failed to fetch branch '${head_branch}' from origin."
+			echo "$fetch_output"
+			echo "   Trying fallback refs/pull/${pr_num}/head..."
+			local_branch="pr-${pr_num}"
+			source_ref="$local_branch"
+			if ! fetch_output="$(git -C "$repo_path" fetch origin "pull/${pr_num}/head:${local_branch}" 2>&1)"; then
+				echo "❌ Error: Fallback fetch also failed."
+				echo "$fetch_output"
+				return 1
+			fi
+			is_fork=1
+		fi
+	fi
+
+	if [[ -n "$head_sha" ]]; then
+		local fetched_sha
+		fetched_sha="$(git -C "$repo_path" rev-parse "$source_ref" 2>/dev/null)"
+		if [[ -n "$fetched_sha" && "$fetched_sha" != "$head_sha" ]]; then
+			echo "⚠️  Warning: Fetched SHA $fetched_sha differs from API head SHA $head_sha (may be outdated)."
+		fi
+	fi
+
+	echo "🌳 Creating worktree '$target_path' with branch '$local_branch'..."
+	local add_output=""
+	local remote_tracking_ref="origin/${head_branch}"
+
+	# Determine correct creation strategy
+	if git -C "$repo_path" show-ref --verify --quiet "refs/heads/$local_branch" 2>/dev/null && \
+	   git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null; then
+		# Edge: branch already exists but not checked out — reuse without --track
+		if ! add_output="$(git -C "$repo_path" worktree add "$target_path" "$local_branch" 2>&1)"; then
+			echo "❌ Error: Failed to create worktree."
+			echo "$add_output"
+			return 1
+		fi
+	elif git -C "$repo_path" show-ref --verify --quiet "refs/heads/$local_branch" 2>/dev/null; then
+		if ! add_output="$(git -C "$repo_path" worktree add "$target_path" "$local_branch" 2>&1)"; then
+			echo "❌ Error: Failed to create worktree."
+			echo "$add_output"
+			return 1
+		fi
+	elif git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null && (( ! is_fork )); then
+		if ! add_output="$(git -C "$repo_path" worktree add --track -b "$local_branch" "$target_path" "$remote_tracking_ref" 2>&1)"; then
+			echo "❌ Error: Failed to create worktree."
+			echo "$add_output"
+			return 1
+		fi
+	else
+		if ! add_output="$(git -C "$repo_path" worktree add -b "$local_branch" "$target_path" "$source_ref" 2>&1)"; then
+			echo "❌ Error: Failed to create worktree."
+			echo "$add_output"
+			return 1
+		fi
+		# Set upstream tracking for same-repo PRs if possible
+		if (( ! is_fork )) && git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null; then
+			git -C "$target_path" branch --set-upstream-to="$remote_tracking_ref" "$local_branch" 2>/dev/null || true
+		fi
+	fi
+
+	if ! mkdir -p "$worktrees_root" 2>/dev/null; then
+		: # already exists
+	fi
+
+	echo "✅ Worktree created successfully."
+	echo "📦 Repo: $(git -C "$repo_path" remote get-url origin 2>/dev/null)"
+	echo "🌿 Branch: $local_branch"
+	if (( is_fork )); then
+		echo "   (fork PR — no upstream tracking)"
+	else
+		echo "   Tracking: $remote_tracking_ref"
+	fi
+	echo "🌳 Worktree: $target_path"
+	echo "🔖 PR: ${owner}/${repo}#${pr_num}"
+	if [[ -n "$head_sha" ]]; then
+		echo "   HEAD: $head_sha"
+	fi
+	echo "📍 HEAD:"
+	if ! git -C "$target_path" --no-pager log -1 --decorate --oneline 2>/dev/null; then
+		echo "❌ Warning: Failed to print HEAD commit."
+	fi
+
+	if ! cd "$target_path"; then
+		echo "❌ Error: Worktree created but failed to switch to '$target_path'."
+		return 1
+	fi
+
+	link-agent-files
+}
+
+
+# Unified checkout for Gerrit CRs and GitHub PRs
+#
+# Dispatches to checkout-gerrit-cr or checkout-github-pr based on URL.
+#
+# Usage:
+#   gcr <url>
+#
+# Examples:
+#   gcr "https://nugerrit.ntnxdpro.com/c/main/+/592326"
+#   gcr "https://github.com/nutanix-core/nc2-altura/pull/123"
+# Unified checkout for Gerrit CRs and GitHub PRs
+#
+# Dispatches to checkout-gerrit-cr or checkout-github-pr based on URL.
+#
+# Usage:
+#   gcr <url>
+#
+# Examples:
+#   gcr "https://nugerrit.ntnxdpro.com/c/main/+/592326"
+#   gcr "https://github.com/nutanix-core/nc2-altura/pull/123"
+gcr() {
+	setopt localoptions noxtrace
+	if [[ $# -lt 1 ]] || [[ "$1" == "-h" ]] || [[ "$1" == "--help" ]]; then
+		cat <<'EOF'
+Usage:
+  gcr <url>
+
+Creates a new git worktree from a Gerrit Change Request or GitHub Pull Request URL.
+Infers the hosting provider from the URL and dispatches accordingly.
+
+Supported URL formats:
+  https://nugerrit.ntnxdpro.com/c/<repo>/+/<change-number>
+  https://github.com/<owner>/<repo>/pull/<number>
+
+The bare repo must exist under ~/work/.bare and worktree is created under
+~/work/worktrees/.
+
+Examples:
+  gcr "https://nugerrit.ntnxdpro.com/c/main/+/592326"
+  gcr "https://github.com/nutanix-core/nc2-altura/pull/123"
+EOF
+		return 1
+	fi
+	local url="$1"
+	if [[ "$url" == *nugerrit.ntnxdpro.com* ]]; then
+		checkout-gerrit-cr "$url"
+	elif [[ "$url" == *github.com* ]]; then
+		checkout-github-pr "$url"
+	elif [[ "$url" == *"://"* ]]; then
+		echo "❌ Error: URL not recognized as Gerrit or GitHub."
+		echo "   Supported: nugerrit.ntnxdpro.com or github.com"
+		return 1
+	else
+		# Fallback: preserve old `gco` alias behavior (`git checkout`)
+		command git checkout "$@"
+		return $?
+	fi
+}
+
+# Prevent alias/function name collisions during shell reload.
+unalias cdr cdw gwo gwa gwl gws gwr gbs gpush gcr 2>/dev/null
+
 alias gwl='gws'
 alias gwr='gws --remove'
 
-# Fuzzy switch to a repository under ~/code/repos
+# Fuzzy switch to a bare repository under ~/work/.bare
 #
 # Usage: cdr
 cdr() {
-	local repos_root="$HOME/code/repos"
+	local repos_root="$HOME/work/.bare"
 
 	if ! command -v fzf >/dev/null 2>&1; then
 		echo "Error: 'fzf' is required but was not found in PATH."
@@ -243,7 +554,7 @@ cdr() {
 	cd "$selected_repo" || return 1
 }
 
-# Fuzzy switch to a worktree under ~/code/worktrees
+# Fuzzy switch to a worktree under ~/work/worktrees
 #
 # Usage: cdw
 cdw() {
@@ -259,29 +570,29 @@ gwo() {
 
 # Usage: gwa
 gwa() {
-	local repos_root="$HOME/code/repos"
-	local worktrees_root="$HOME/code/worktrees"
+	local bare_root="$HOME/work/.bare"
+	local worktrees_root="$HOME/work/worktrees"
 
 	if ! command -v fzf >/dev/null 2>&1; then
 		echo "❌ Error: 'fzf' is required but was not found in PATH."
 		return 1
 	fi
 
-	if [[ ! -d "$repos_root" ]]; then
-		echo "❌ Error: Repos directory '$repos_root' does not exist."
+	if [[ ! -d "$bare_root" ]]; then
+		echo "❌ Error: Bare repos directory '$bare_root' does not exist."
 		return 1
 	fi
 
 	local repo_list
 	repo_list="$(
-		find "$repos_root" -mindepth 1 -type d -name .git -prune 2>/dev/null |
-			sed "s#^$repos_root/##" |
-			sed 's#/.git$##' |
+		find "$bare_root" -maxdepth 1 -mindepth 1 -type d -name "*.git" 2>/dev/null |
+			sed "s#^$bare_root/##" |
+			sed 's#\.git$##' |
 			sort
 	)"
 
 	if [[ -z "$repo_list" ]]; then
-		echo "❌ Error: No git repositories found under '$repos_root'."
+		echo "❌ Error: No git repositories found under '$bare_root'."
 		return 1
 	fi
 
@@ -292,7 +603,7 @@ gwa() {
 		return 1
 	fi
 
-	local selected_repo_path="$repos_root/$selected_repo_rel"
+	local selected_repo_path="$bare_root/${selected_repo_rel}.git"
 	if ! cd "$selected_repo_path"; then
 		echo "❌ Error: Failed to switch to repository '$selected_repo_path'."
 		return 1
@@ -473,18 +784,13 @@ gws() {
 	setopt localoptions noxtrace
 	functions +t gws 2>/dev/null
 
-	local worktrees_root="$HOME/code/worktrees"
-	local legacy_worktrees_root="$HOME/code/wortkrees"
-	local active_worktrees_root=""
+	local worktrees_root="$HOME/work/worktrees"
+	local active_worktrees_root="$worktrees_root"
 	local stat_mode=""
 	local date_mode=""
 
-	if [[ -d "$worktrees_root" ]]; then
-		active_worktrees_root="$worktrees_root"
-	elif [[ -d "$legacy_worktrees_root" ]]; then
-		active_worktrees_root="$legacy_worktrees_root"
-	else
-		echo "❌ Error: Neither '$worktrees_root' nor '$legacy_worktrees_root' exists."
+	if [[ ! -d "$active_worktrees_root" ]]; then
+		echo "❌ Error: Worktrees directory '$active_worktrees_root' does not exist."
 		return 1
 	fi
 
