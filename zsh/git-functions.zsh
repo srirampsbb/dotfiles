@@ -282,8 +282,8 @@ EOF
 	while IFS= read -r candidate; do
 		origin_url="$(git -C "$candidate" remote get-url origin 2>/dev/null)" || continue
 		normalized="$(echo "$origin_url" | sed -E 's#.*github\.com[:/]##' | sed 's#\.git$##')"
-		normalized="${normalized,,}"
-		if [[ "$normalized" == "${owner,,}/${repo,,}" ]]; then
+		normalized="${(L)normalized}"
+		if [[ "${(L)normalized}" == "${(L)owner}/${(L)repo}" ]]; then
 			repo_path="$candidate"
 			break
 		fi
@@ -295,8 +295,8 @@ EOF
 			origin_url="$(git -C "$candidate" remote get-url origin 2>/dev/null)" || continue
 			normalized="$(echo "$origin_url" | sed -E 's#.*github\.com[:/]##' | sed 's#\.git$##')"
 			normalized="${normalized:t}"
-			normalized="${normalized,,}"
-			if [[ "$normalized" == "${repo,,}" ]]; then
+			normalized="${(L)normalized}"
+			if [[ "${(L)normalized}" == "${(L)repo}" ]]; then
 				repo_path="$candidate"
 				break
 			fi
@@ -336,7 +336,7 @@ EOF
 
 	local local_branch="$head_branch"
 	local is_fork=0
-	if [[ -n "$head_repo_full" && "${head_repo_full,,}" != "${owner,,}/${repo,,}" ]]; then
+	if [[ -n "$head_repo_full" && "${(L)head_repo_full}" != "${(L)owner}/${(L)repo}" ]]; then
 		is_fork=1
 		local_branch="pr-${pr_num}"
 	fi
