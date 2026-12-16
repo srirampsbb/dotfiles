@@ -16,6 +16,22 @@ link-agent-files() {
 	echo "Symlinked AGENTS.md and .agents/ from $src_dir/"
 }
 
+# Ensure every remote in a bare repo has a fetch refspec, so that
+# refs/remotes/<remote>/* get populated. Remotes that already have one are left alone.
+#
+# Usage: _gw_ensure_fetch_refspecs <repo_path>
+_gw_ensure_fetch_refspecs() {
+	local repo_path="$1"
+	local remote_name
+	while IFS= read -r remote_name; do
+		[[ -z "$remote_name" ]] && continue
+		if ! git -C "$repo_path" config --get-all "remote.$remote_name.fetch" >/dev/null 2>&1; then
+			git -C "$repo_path" config "remote.$remote_name.fetch" "+refs/heads/*:refs/remotes/$remote_name/*"
+			echo "🔧 Added fetch refspec for remote '$remote_name' in '$repo_path'."
+		fi
+	done < <(git -C "$repo_path" remote 2>/dev/null)
+}
+
 # Checkout a Gerrit CR in a new worktree
 #
 # Parses a Gerrit change URL like:
@@ -114,6 +130,8 @@ EOF
 		echo "❌ Error: Repo '$repo' is not found in $bare_root."
 		return 1
 	fi
+
+	_gw_ensure_fetch_refspecs "$repo_path"
 
 	# Check if worktree path already exists
 	if [[ -e "$target_path" || -L "$target_path" ]]; then
@@ -313,6 +331,8 @@ EOF
 		echo "❌ Error: Worktree path '$target_path' already exists."
 		return 1
 	fi
+
+	_gw_ensure_fetch_refspecs "$repo_path"
 
 	# Fetch PR metadata via gh (preferred) or fallback to unauthenticated API
 	local head_branch="" head_sha="" head_repo_full="" base_branch=""
@@ -608,6 +628,8 @@ gwa() {
 		echo "❌ Error: Failed to switch to repository '$selected_repo_path'."
 		return 1
 	fi
+
+	_gw_ensure_fetch_refspecs "$selected_repo_path"
 
 	echo "🔄 Fetching latest refs from all remotes..."
 	local fetch_all_output
