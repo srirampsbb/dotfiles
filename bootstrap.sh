@@ -403,99 +403,14 @@ else
 fi
 
 # 6b ── MCP servers (Panacea gateway) -----------------------------------------
-# config/mcp/panacea.json is the single source. It holds ${VAR} references only,
-# so no secret is written to disk: each harness reads the values from the environment
-# (JIRA_BASE_URL, JIRA_TOKEN, GITHUB_TOKEN, ...). Harnesses that read ~/.claude.json
-# (Claude CLI, and Grok via its Claude compat source) are covered by that one file.
-MCP_SRC="$REPO/config/mcp/panacea.json"
-if [[ ! -f "$MCP_SRC" ]]; then
-	warn "config/mcp/panacea.json missing; skipping MCP sync"
-elif ! command -v jq >/dev/null 2>&1; then
-	warn "jq not found; skipping MCP sync"
-else
-	# write_json <target> <jq filter> [$schema]
-	# Merges mcpServers into an existing JSON file, keeping all other keys. Writes
-	# with cat (not mv) so a symlinked target keeps its link.
-	write_json() {
-		local target="$1" filter="$2" schema="${3:-}" tmp
-		mkdir -p "$(dirname "$target")"
-		[[ -s "$target" ]] || printf '{}\n' >"$target"
-		tmp="$(mktemp)"
-		if jq --arg schema "$schema" --slurpfile src "$MCP_SRC" "$filter" "$target" >"$tmp"; then
-			cat "$tmp" >"$target"
-			log "mcp   $target"
-		else
-			warn "could not update $target (invalid JSON?)"
-		fi
-		rm -f "$tmp"
-	}
-
-	# Claude CLI user scope, and Grok (reads ~/.claude.json by default)
-	write_json "$HOME/.claude.json" \
-		'.mcpServers = ((.mcpServers // {}) + $src[0].mcpServers)'
-
-	# Pi: ~/.pi/agent/mcp.json (expands ${VAR} in env/headers)
-	# Panacea OAuth uses the Okta client and redirect that opencode uses (its
-	# whitelisted callback path), so pi must send the same callbackUrl.
-	write_json "$HOME/.pi/agent/mcp.json" \
-		'.mcpServers = ((.mcpServers // {}) + ($src[0].mcpServers
-			| with_entries(if .value.url then .value.oauth = {clientId: "0oa28e3w5k4RD4gE00h8", callbackPort: 19876, callbackUrl: "http://127.0.0.1:19876/mcp/oauth/callback"} else . end)))'
-
-	# OMP: same shape, but it requires its $schema marker. Same Okta client and
-	# whitelisted redirect as the pi and OpenCode entries.
-	write_json "$HOME/.omp/agent/mcp.json" \
-		'.mcpServers = ((.mcpServers // {}) + ($src[0].mcpServers
-			| with_entries(if .value.url then .value |= (. + {type: "http", oauth: {clientId: "0oa28e3w5k4RD4gE00h8", callbackPort: 19876, redirectUri: "http://127.0.0.1:19876/mcp/oauth/callback"}}) else . end)))
-		| if $schema != "" then .["$schema"] = $schema else . end' \
-		"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
-
-	# OpenCode: "mcp" key, remote entries, and its own {env:VAR} syntax
-	write_json "$CONFIG/opencode/opencode.json" \
-		'.mcp = ((.mcp // {}) + (
-			$src[0].mcpServers
-			| walk(if type == "string" then gsub("\\$\\{(?<v>[A-Za-z_][A-Za-z0-9_]*)\\}"; "{env:\(.v)}") else . end)
-			| with_entries(.value |= ({type: "remote", url: .url}
-				+ (if .headers then {headers: .headers} else {} end)
-				# Okta OAuth for the Panacea gateway (Panacea MCP guide v7.0). Public client
-				# ID, not a secret. The callbackPort/redirectUri must match the Okta whitelist.
-				+ {oauth: {clientId: "0oa28e3w5k4RD4gE00h8", callbackPort: 19876,
-					redirectUri: "http://127.0.0.1:19876/mcp/oauth/callback",
-					scopes: ["openid", "profile", "email"]}}))
-		))'
-
-	# Grok: [mcp_servers.<name>] tables in ~/.grok/config.toml. These override the
-	# ~/.claude.json entries of the same name and add the Okta OAuth block that
-	# Grok needs to sign in (fixed client ID and callback port). Only the MCP tables
-	# are regenerated; every other section of config.toml is kept as is.
-	GROK_CFG="$HOME/.grok/config.toml"
-	GROK_OAUTH='clientId = "0oa28e3w5k4RD4gE00h8", callbackPort = 19876, redirectHost = "127.0.0.1", scopes = ["openid", "profile", "email"]'
-	mkdir -p "$(dirname "$GROK_CFG")"
-	[[ -f "$GROK_CFG" ]] || : >"$GROK_CFG"
-	grok_keep="$(mktemp)"
-	grok_tmp="$(mktemp)"
-	# Drop existing [mcp_servers...] tables, keep everything else.
-	# Trailing blank lines are stripped so repeated runs do not grow the file.
-	awk '/^\[mcp_servers[].]/ {skip = 1; next} /^\[/ {skip = 0} !skip' "$GROK_CFG" |
-		sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' >"$grok_keep"
-	if jq -r --arg oauth "$GROK_OAUTH" '
-		.mcpServers | to_entries[] | . as $e
-		| "",
-		  "[mcp_servers.\($e.key)]",
-		  "url = \"\($e.value.url)\"",
-		  "enabled = true",
-		  "oauth = { \($oauth) }",
-		  (if $e.value.headers then
-		     "",
-		     "[mcp_servers.\($e.key).headers]",
-		     ($e.value.headers | to_entries[] | "\"\(.key)\" = \"\(.value)\"")
-		   else empty end)
-	' "$MCP_SRC" >>"$grok_keep.gen" && cat "$grok_keep" "$grok_keep.gen" >"$grok_tmp"; then
-		cat "$grok_tmp" >"$GROK_CFG"
-		log "mcp   $GROK_CFG"
-	else
-		warn "could not update $GROK_CFG"
-	fi
-	rm -f "$grok_keep" "$grok_keep.gen" "$grok_tmp"
+# bin/mcp-init validates ~/.config/mcp-servers.json, then writes each harness config
+# (Claude, Grok, pi, OMP, OpenCode). It holds ${VAR} references only, so no secret
+# is written to disk. Run `bin/mcp-init --help` for usage.
+MCP_SRC="$HOME/.config/mcp-servers.json"
+if [[ ! -x "$REPO/bin/mcp-init" ]]; then
+	warn "bin/mcp-init missing or not executable; skipping MCP sync"
+elif ! "$REPO/bin/mcp-init" "$MCP_SRC"; then
+	warn "MCP sync reported errors; see above (bootstrap continues)"
 fi
 
 # 6 ── AI model configs (Pi + Opencode + Oh My Pi) — single source in config/ai/providers.json

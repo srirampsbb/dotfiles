@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""Sign in to MCP servers for pi or opencode, one at a time.
+
+Runs the harness's own login command in a pty for each server. The Okta URL
+is printed and copied to the Mac clipboard over OSC 52. You approve 2FA in
+the Mac browser. The redirect reaches the harness's callback server on this
+VM through the SSH LocalForward for the callback port (19876). If the forward
+is missing, the harness asks you to paste the redirect URL, and this script
+passes your keystrokes through to it.
+
+Harness commands:
+  pi        pi mcp login <name>      (targets: servers that need sign-in)
+  opencode  opencode mcp auth <name> (targets: every server in opencode.json,
+                                      since opencode cannot report sign-in state)
+"""
+
+import argparse
+import base64
+import fcntl
+import json
+import os
+import pty
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import termios
+import tty
+
+URL_RE = re.compile(rb"https://[^\s\x1b]+(?=[\s\x1b])")
+OPENCODE_CONFIG = os.path.expanduser("~/.config/opencode/opencode.json")
+
+
+class Pi(object):
+    name = "pi"
+
+    def servers(self):
+        """Return [(name, needs_login)] for every configured pi server."""
+        # `pi mcp list --json` exits 1 when any server failed; ignore the code.
+        proc = subprocess.run(
+            ["pi", "mcp", "list", "--json"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            data = json.loads(proc.stdout.decode("utf-8"))
+        except ValueError:
+            sys.exit("Could not parse `pi mcp list --json`:\n" + proc.stderr.decode("utf-8", "replace"))
+        return [
+            (s["name"], s.get("state") in ("needs-auth", "needs sign-in"))
+            for s in data.get("servers", [])
+        ]
+
+    def targets_default(self, servers):
+        return [name for name, needs in servers if needs]
+
+    def login_cmd(self, name, timeout):
+        return ["pi", "mcp", "login", name, "--timeout", str(timeout)]
+
+
+class OpenCode(object):
+    name = "opencode"
+
+    def servers(self):
+        """Return [(name, None)]; opencode cannot report sign-in state."""
+        try:
+            with open(OPENCODE_CONFIG) as fh:
+                config = json.load(fh)
+        except (IOError, ValueError) as exc:
+            sys.exit("Could not read {}: {}".format(OPENCODE_CONFIG, exc))
+        names = list(config.get("mcp", {}).get("servers", {}).keys())
+        return [(name, None) for name in names]
+
+    def targets_default(self, servers):
+        return [name for name, _ in servers]
+
+    def login_cmd(self, name, timeout):
+        # opencode has no timeout flag; --timeout is ignored for this harness.
+        return ["opencode", "mcp", "auth", name]
+
+
+HARNESSES = {"pi": Pi(), "opencode": OpenCode()}
+
+# Used when no server names are given.
+DEFAULT_SERVERS = ["sourcegraph", "atlassian", "atlassian-write"]
+
+
+def show_link(url):
+    # OSC 8 hyperlink: WezTerm on the Mac opens it with Cmd+click.
+    sys.stdout.write(
+        "\n==> Cmd+click to open in your browser: \x1b]8;;{0}\x07{0}\x1b]8;;\x07\n".format(url)
+    )
+    sys.stdout.flush()
+
+
+def copy_to_clipboard(text):
+    # OSC 52 asks the terminal emulator (WezTerm on the Mac) to set the clipboard.
+    payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    sys.stdout.write("\x1b]52;c;{}\x07".format(payload))
+    sys.stdout.flush()
+
+
+def get_winsize(fd):
+    """Return the packed window size of a terminal, or None if it is not a tty."""
+    try:
+        return fcntl.ioctl(fd, termios.TIOCGWINSZ, struct.pack("HHHH", 0, 0, 0, 0))
+    except (IOError, OSError):
+        return None
+
+
+def set_winsize(fd, packed):
+    if packed is not None:
+        try:
+            fcntl.ioctl(fd, termios.TIOCSWINSZ, packed)
+        except (IOError, OSError):
+            pass
+
+
+def write_all(fd, data):
+    while data:
+        written = os.write(fd, data)
+        data = data[written:]
+
+
+def login(cmd):
+    """Run one login command in a pty and relay it to this terminal.
+
+    The child gets this terminal's size (TUIs like opencode wrap at width 0
+    otherwise), resizes are followed, and keystrokes are forwarded so a
+    'paste the redirect URL' prompt still works. Returns the exit code.
+    """
+    stdin_is_tty = os.isatty(0)
+    size = get_winsize(0) if stdin_is_tty else None
+
+    pid, master = pty.fork()
+    if pid == 0:
+        # Child: the pty slave is stdin/stdout/stderr. Give it our size, then exec.
+        set_winsize(0, size)
+        try:
+            os.execvp(cmd[0], cmd)
+        finally:
+            os._exit(127)
+
+    def on_winch(signum, frame):
+        set_winsize(master, get_winsize(0))
+
+    old_winch = signal.signal(signal.SIGWINCH, on_winch)
+    old_attrs = None
+    if stdin_is_tty:
+        old_attrs = termios.tcgetattr(0)
+        tty.setraw(0)
+
+    state = {"buf": b"", "copied": False}
+    inputs = [master, 0] if stdin_is_tty else [master]
+    try:
+        while True:
+            ready, _, _ = select.select(inputs, [], [])
+            if master in ready:
+                try:
+                    data = os.read(master, 4096)
+                except OSError:
+                    break  # child closed the pty
+                if not data:
+                    break
+                write_all(1, data)
+                if not state["copied"]:
+                    state["buf"] = (state["buf"] + data)[-8192:]
+                    match = URL_RE.search(state["buf"])
+                    if match:
+                        url = match.group(0).decode("utf-8")
+                        copy_to_clipboard(url)
+                        show_link(url)
+                        state["copied"] = True
+            if 0 in ready:
+                data = os.read(0, 1024)
+                if not data:
+                    inputs.remove(0)
+                else:
+                    write_all(master, data)
+    finally:
+        if old_attrs is not None:
+            termios.tcsetattr(0, termios.TCSADRAIN, old_attrs)
+        signal.signal(signal.SIGWINCH, old_winch)
+
+    _, status = os.waitpid(pid, 0)
+    return os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="mcp-auth",
+        description=(
+            "Sign in to MCP servers for pi or opencode, one at a time. "
+            "The Okta URL is copied to your Mac clipboard. Approve 2FA in the "
+            "Mac browser; the redirect comes back through the SSH LocalForward "
+            "for port 19876."
+        ),
+        epilog=(
+            "examples:\n"
+            "  mcp-auth                        sign in to every server for pi and opencode\n"
+            "  mcp-auth all                    same as above\n"
+            "  mcp-auth pi all                 sign in to every pi server that needs it\n"
+            "  mcp-auth pi jenkins github      sign in to two specific pi servers\n"
+            "  mcp-auth opencode all           sign in to every server in opencode.json\n"
+            "  mcp-auth opencode jenkins       sign in to one opencode server\n"
+            "  mcp-auth pi --list              show pi servers and their sign-in state\n"
+            "  mcp-auth opencode all --dry-run show the plan without signing in\n"
+            "\n"
+            "notes:\n"
+            "  - With no arguments, mcp-auth runs every harness (pi, then opencode).\n"
+            "  - With no server names, the default set is sourcegraph, atlassian and\n"
+            "    atlassian-write (for each harness that has them).\n"
+            "  - 'all' signs in to every server.\n"
+            "  - Server names need a specific harness, e.g. 'mcp-auth pi jenkins'.\n"
+            "  - pi 'all' only targets servers that need sign-in.\n"
+            "  - opencode 'all' targets every server in ~/.config/opencode/opencode.json,\n"
+            "    because opencode cannot report sign-in state.\n"
+            "  - --timeout applies to pi only.\n"
+            "  - Run one login at a time: all logins use port 19876 on this VM."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "harness",
+        nargs="?",
+        default="all",
+        choices=sorted(HARNESSES.keys()) + ["all"],
+        help="harness to sign in to: pi, opencode, or all (default: all)",
+    )
+    parser.add_argument(
+        "servers",
+        nargs="*",
+        metavar="server",
+        help="server names to sign in to, or 'all' (default: all)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=300,
+        help="seconds per sign-in, pi only (default: 300)",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="list servers for the harness and exit",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the plan and exit without signing in",
+    )
+    return parser
+
+
+def plan_targets(parser, harness, servers, requested):
+    """Resolve the requested names ('all' or server names) to a list of targets."""
+    known = [name for name, _ in servers]
+    if "all" in requested:
+        if len(requested) > 1:
+            parser.error("'all' cannot be combined with server names")
+        return harness.targets_default(servers)
+    unknown = [n for n in requested if n not in known]
+    if unknown:
+        parser.error(
+            "unknown {} server(s): {}. Known: {}".format(
+                harness.name, ", ".join(unknown), ", ".join(known)
+            )
+        )
+    return requested
+
+
+def print_list(harness, servers):
+    print("[{}]".format(harness.name))
+    for name, needs in servers:
+        if needs is None:
+            state = "configured"
+        else:
+            state = "needs sign-in" if needs else "ready"
+        print("  {}: {}".format(name, state))
+
+
+def sign_in(harness, targets, timeout):
+    """Sign in to each target in turn. Returns the list of failed names."""
+    failed = []
+    for index, name in enumerate(targets, start=1):
+        print("\n[{}/{}] {} {}".format(index, len(targets), harness.name, name))
+        code = login(harness.login_cmd(name, timeout))
+        if code == 0:
+            print("[ok] {}".format(name))
+        else:
+            print("[failed] {} (exit {})".format(name, code))
+            failed.append(name)
+
+    print("\nDone {}. Signed in: {}/{}".format(harness.name, len(targets) - len(failed), len(targets)))
+    if failed:
+        print("Failed: " + ", ".join(failed))
+        print("Retry with: mcp-auth {} {}".format(harness.name, " ".join(failed)))
+    return failed
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+
+    names_given = [s for s in args.servers if s != "all"]
+    if args.harness == "all" and names_given:
+        parser.error("server names need a specific harness, e.g. 'mcp-auth pi {}'".format(names_given[0]))
+
+    harness_names = sorted(HARNESSES.keys()) if args.harness == "all" else [args.harness]
+
+    # Plan every harness before signing in to any, so typos fail fast.
+    plans = []
+    for hname in harness_names:
+        harness = HARNESSES[hname]
+        servers = harness.servers()
+        if args.list:
+            print_list(harness, servers)
+            continue
+        if args.servers:
+            targets = plan_targets(parser, harness, servers, args.servers)
+        else:
+            # No names given: the default set, whatever its sign-in state.
+            known = [name for name, _ in servers]
+            targets = [name for name in DEFAULT_SERVERS if name in known]
+        plans.append((harness, targets))
+
+    if args.list:
+        return 0
+
+    total_failed = 0
+    for harness, targets in plans:
+        if not targets:
+            print("Nothing to sign in to for {}.".format(harness.name))
+            continue
+        print("\nSigning in to {} server(s) via {}: {}".format(len(targets), harness.name, ", ".join(targets)))
+        if args.dry_run:
+            continue
+        total_failed += len(sign_in(harness, targets, args.timeout))
+
+    return 1 if total_failed else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
