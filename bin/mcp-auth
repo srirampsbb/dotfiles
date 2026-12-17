@@ -137,14 +137,6 @@ def check_callback_port():
     sys.exit(1)
 
 
-def show_link(url):
-    # OSC 8 hyperlink: WezTerm on the Mac opens it with Cmd+click.
-    sys.stdout.write(
-        "\n==> Cmd+click to open in your browser: \x1b]8;;{0}\x07{0}\x1b]8;;\x07\n".format(url)
-    )
-    sys.stdout.flush()
-
-
 def copy_to_clipboard(text):
     # OSC 52 asks the terminal emulator (WezTerm on the Mac) to set the clipboard.
     payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
@@ -221,7 +213,6 @@ def login(cmd):
                     if match:
                         url = match.group(0).decode("utf-8")
                         copy_to_clipboard(url)
-                        show_link(url)
                         state["copied"] = True
             if 0 in ready:
                 data = os.read(0, 1024)
