@@ -1,23 +1,28 @@
 #!/usr/bin/env zsh
 # Verifies formatters/linters on changed files in the workspace.
 # Each required executable is checked before use; if missing, an explicit error
-# is logged and the affected check is skipped.
+# is logged to stderr and the affected check is skipped. Every check runs even
+# if an earlier one fails, and the script exits non-zero at the end if any tool
+# was missing or any check failed.
 #
 # Per-file dispatch mirrors the nvim config (conform.nvim + nvim-lint) and the
-# agent post-edit hook (config/agent/extensions/format-lint.ts, shared by pi+OMP). Keep the three in
-# sync: change a tool or flag in one place, change it in all three.
-#
-# Only ONES found in PATH are run. Missing tools are reported in a summary at
-# the end so the LM can install them or follow up.
+# agent post-edit hook (config/agent/extensions/format-lint.ts, shared by pi+OMP).
+# Keep the three in sync: change a tool or flag in one place, change it in all three.
 #
 # Usage:
-#   code-checker.zsh [--all] [file ...]
+#   lint [--all] [file ...]
 #
 #   --all      Check every file tracked by git in the repository.
 #   file ...   Check only the given files. Relative paths are resolved against
 #              the directory the script was invoked from.
 #
-# With no arguments, staged and unstaged changes to tracked files are checked.
+# With no arguments, staged, unstaged, and untracked (non-ignored) files are checked.
+#
+# Exit codes (bitmask):
+#   0  All required tools found and all checks passed.
+#   1  One or more checks failed.
+#   2  One or more required tools were missing from PATH.
+#   3  Both missing tools and failed checks.
 
 # Parse arguments: an optional --all flag and/or an explicit list of files.
 integer CHECK_ALL=0
@@ -33,7 +38,7 @@ done
 # Work from the repository root so git output and the file lists line up.
 REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
 if [[ -z "$REPO_ROOT" ]]; then
-	print "!! ERROR: not inside a git repository."
+	print -u2 "!! ERROR: not inside a git repository."
 	exit 1
 fi
 cd "$REPO_ROOT" || exit 1
@@ -56,13 +61,13 @@ elif ((${#INPUT_FILES[@]})); then
 	# Explicit file list (already resolved to absolute paths above).
 	CHANGED_FILES=("${INPUT_FILES[@]}")
 else
-	# Staged and unstaged changes to tracked files. -z emits NUL-delimited paths
-	# so names containing spaces or quotes stay intact, --diff-filter=d drops
-	# deletions. Untracked files are not checked.
-	# (u) dedupes paths that are both staged and further modified.
+	# Staged, unstaged, and untracked (non-ignored) files. -z emits NUL-delimited
+	# paths so names containing spaces or quotes stay intact; --diff-filter=d
+	# drops deletions. (u) dedupes paths appearing in multiple lists.
 	CHANGED_FILES=(${(0u)"$(
 		git diff --name-only -z --diff-filter=d
 		git diff --name-only -z --cached --diff-filter=d
+		git ls-files --others --exclude-standard -z
 	)"})
 fi
 CHANGED_FILES=(${(0)"$(filter_existing "${CHANGED_FILES[@]}")"})
@@ -76,23 +81,36 @@ print "Checking files:"
 print -l -- "${CHANGED_FILES[@]}"
 print "----------------------------------------"
 
-# Tracks executables that were required but not found in PATH.
+# Tracks missing executables and failed checks across all files.
 typeset -a MISSING_TOOLS
 typeset -A REPORTED_MISSING
+typeset -a FAILED_CHECKS
 
 # Verify an executable exists before invoking it. On failure, log an explicit
-# error (once per tool), record it, and return non-zero so the caller skips it.
+# error to stderr (once per tool), record it, and return non-zero to skip it.
 require_tool() {
 	local tool=$1 purpose=$2
 	if (($+commands[$tool])); then
 		return 0
 	fi
-	if (( ! ${+REPORTED_MISSING[$tool]} )); then
-		print "!! ERROR: required tool '$tool' not found in PATH -- skipping $purpose."
+	if ((! ${+REPORTED_MISSING[$tool]})); then
+		print -u2 "!! ERROR: required tool '$tool' not found in PATH -- skipping $purpose."
 		MISSING_TOOLS+=("$tool")
 		REPORTED_MISSING[$tool]=1
 	fi
 	return 1
+}
+
+# Run a single checker command, logging and recording non-zero exits without
+# aborting the remaining checks.
+run_check() {
+	local file=$1
+	shift
+	"$@" && return 0
+	local rc=$?
+	print -u2 "!! ERROR: '$1' failed on $file (exit $rc)"
+	FAILED_CHECKS+=("$file: $1 (exit $rc)")
+	return $rc
 }
 
 # Mirrors the zsh branch of stepsFor() in format-lint.ts: exact dotfile names
@@ -117,15 +135,15 @@ trim_trailing_whitespace() {
 	perl -pi -e 's/[ \t\x0b\x0c]+(?=\r?$)//' "$f"
 }
 
-# Per-file dispatch. Each branch is the same sequence the hook runs for that
-# extension, with `|| true` so one failing tool doesn't stop the rest.
+# Per-file dispatch. Each branch runs via run_check so one failing tool
+# doesn't stop the rest, while still exiting non-zero at the end.
 check_file() {
 	local f=$1 base=${1:t} ext=${(L)1:e}
 
 	if is_zsh_file "$base"; then
 		print "==> Zsh: $f"
-		if require_tool shfmt "zsh formatting"; then shfmt -ln=zsh -w "$f" || true; fi
-		if require_tool zsh "zsh syntax check"; then zsh -n "$f" || true; fi
+		if require_tool shfmt "zsh formatting"; then run_check "$f" shfmt -ln=zsh -w "$f"; fi
+		if require_tool zsh "zsh syntax check"; then run_check "$f" zsh -n "$f"; fi
 		return
 	fi
 
@@ -133,51 +151,51 @@ check_file() {
 	py)
 		print "==> Python: $f"
 		if require_tool ruff "Python formatting and imports"; then
-			ruff check --fix --force-exclude "$f" || true
-			ruff format --force-exclude "$f" || true
-			ruff check --select I --fix --force-exclude "$f" || true
+			run_check "$f" ruff check --fix --force-exclude "$f"
+			run_check "$f" ruff format --force-exclude "$f"
+			run_check "$f" ruff check --select I --fix --force-exclude "$f"
 		fi
-		if require_tool basedpyright "Python type checking"; then basedpyright "$f" || true; fi
+		if require_tool basedpyright "Python type checking"; then run_check "$f" basedpyright "$f"; fi
 		;;
 	go)
 		print "==> Go: $f"
-		if require_tool goimports "Go formatting and imports"; then goimports -w "$f" || true; fi
-		if require_tool golangci-lint "Go linting"; then golangci-lint run --fix "$f" || true; fi
+		if require_tool goimports "Go formatting and imports"; then run_check "$f" goimports -w "$f"; fi
+		if require_tool golangci-lint "Go linting"; then run_check "$f" golangci-lint run --fix "$f"; fi
 		;;
 	sh | bash)
 		print "==> Shell: $f"
-		if require_tool shfmt "shell formatting"; then shfmt -w "$f" || true; fi
+		if require_tool shfmt "shell formatting"; then run_check "$f" shfmt -w "$f"; fi
 		;;
 	lua)
 		print "==> Lua: $f"
-		if require_tool stylua "Lua formatting"; then stylua "$f" || true; fi
+		if require_tool stylua "Lua formatting"; then run_check "$f" stylua "$f"; fi
 		if require_tool lua-language-server "Lua checks"; then
-			lua-language-server --check "$f" --checklevel=Warning || true
+			run_check "$f" lua-language-server --check "$f" --checklevel=Warning
 		fi
 		;;
 	toml)
 		print "==> TOML: $f"
 		if require_tool tombi "TOML formatting and linting"; then
-			tombi format "$f" || true
-			tombi lint --quiet "$f" || true
+			run_check "$f" tombi format "$f"
+			run_check "$f" tombi lint --quiet "$f"
 		fi
 		;;
 	json | jsonc)
 		print "==> JSON: $f"
-		if require_tool prettier "JSON formatting"; then prettier --write "$f" || true; fi
+		if require_tool prettier "JSON formatting"; then run_check "$f" prettier --write "$f"; fi
 		;;
 	yml | yaml)
 		print "==> YAML: $f"
-		if require_tool prettier "YAML formatting"; then prettier --write "$f" || true; fi
+		if require_tool prettier "YAML formatting"; then run_check "$f" prettier --write "$f"; fi
 		# cfn-lint only on CloudFormation templates (same test as nvim and the hook).
 		if grep -qE "AWSTemplateFormatVersion|Type:[[:space:]]*[\"']?AWS::" "$f"; then
-			if require_tool cfn-lint "CloudFormation linting"; then cfn-lint "$f" || true; fi
+			if require_tool cfn-lint "CloudFormation linting"; then run_check "$f" cfn-lint "$f"; fi
 		fi
 		;;
 	md)
 		print "==> Markdown: $f"
-		if require_tool prettier "Markdown formatting"; then prettier --write "$f" || true; fi
-		if require_tool markdownlint "Markdown linting"; then markdownlint "$f" || true; fi
+		if require_tool prettier "Markdown formatting"; then run_check "$f" prettier --write "$f"; fi
+		if require_tool markdownlint "Markdown linting"; then run_check "$f" markdownlint "$f"; fi
 		;;
 	mdx)
 		# nvim has no formatter or linter for mdx, so it only gets whitespace trimming.
@@ -194,9 +212,23 @@ for f in "${CHANGED_FILES[@]}"; do
 done
 
 print "----------------------------------------"
+integer exit_code=0
+
 if ((${#MISSING_TOOLS[@]})); then
-	print "!! MISSING TOOLS: the following executables were not found and their checks were skipped: ${(j: :)MISSING_TOOLS}"
-	print "Done checking ${#CHANGED_FILES[@]} file(s); some checks were skipped."
-else
-	print "Done: all checks completed on ${#CHANGED_FILES[@]} file(s)."
+	print -u2 "!! MISSING TOOLS: the following executables were not found and their checks were skipped: ${(j: :)MISSING_TOOLS}"
+	((exit_code |= 2))
 fi
+
+if ((${#FAILED_CHECKS[@]})); then
+	print -u2 "!! FAILED CHECKS (${#FAILED_CHECKS[@]}):"
+	print -u2 -l -- "  - ${^FAILED_CHECKS[@]}"
+	((exit_code |= 1))
+fi
+
+if ((exit_code == 0)); then
+	print "Done: all checks passed on ${#CHANGED_FILES[@]} file(s)."
+else
+	print -u2 "Done with errors on ${#CHANGED_FILES[@]} file(s) (exit $exit_code)."
+fi
+
+exit $exit_code
