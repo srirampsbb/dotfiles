@@ -1,15 +1,20 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { accessSync, constants, existsSync } from "node:fs";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { createRequire } from "node:module";
+
 const require = createRequire(import.meta.url);
 let unwrapHashlineHeaderPath: (p: string) => string;
 try {
-  unwrapHashlineHeaderPath = require("@earendil-works/pi-coding-agent").unwrapHashlineHeaderPath;
+	unwrapHashlineHeaderPath = require("@earendil-works/pi-coding-agent").unwrapHashlineHeaderPath;
 } catch {}
 if (!unwrapHashlineHeaderPath) {
-  try { unwrapHashlineHeaderPath = require("@oh-my-pi/pi-coding-agent").unwrapHashlineHeaderPath; } catch {}
+	try {
+		unwrapHashlineHeaderPath = require("@oh-my-pi/pi-coding-agent").unwrapHashlineHeaderPath;
+	} catch {}
 }
 if (!unwrapHashlineHeaderPath) unwrapHashlineHeaderPath = (p: string) => p;
 
@@ -30,6 +35,84 @@ type Step =
 	| { kind: "format"; cmd: string[]; label?: string }
 	| { kind: "lint"; cmd: string[]; label: string; parse: (r: RunResult) => Finding[] }
 	| { kind: "trim" };
+
+function which(cmd: string): string | null {
+	if (cmd.includes(path.sep)) {
+		try {
+			accessSync(cmd, constants.X_OK);
+			return cmd;
+		} catch {
+			return null;
+		}
+	}
+	const dirs = (process.env.PATH ?? "").split(path.delimiter);
+	for (const dir of dirs) {
+		if (!dir) continue;
+		const full = path.join(dir, cmd);
+		try {
+			accessSync(full, constants.X_OK);
+			return full;
+		} catch {
+			continue;
+		}
+	}
+	return null;
+}
+
+function spawnProcess(cmd: string[], cwd: string, signal?: AbortSignal): Promise<RunResult> {
+	return new Promise((resolve) => {
+		const stdoutChunks: Buffer[] = [];
+		const stderrChunks: Buffer[] = [];
+		let settled = false;
+
+		const finish = (result: RunResult) => {
+			if (settled) return;
+			settled = true;
+			resolve(result);
+		};
+
+		const child = spawn(cmd[0], cmd.slice(1), {
+			cwd,
+			stdio: ["ignore", "pipe", "pipe"],
+			signal,
+		});
+
+		child.stdout?.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+		child.stderr?.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+
+		child.on("error", (err: Error & { name?: string }) => {
+			if (signal?.aborted || err.name === "AbortError") {
+				finish({
+					code: 124,
+					stdout: "",
+					stderr: `${cmd[0]} timed out after ${TIMEOUT_MS / 1000}s`,
+				});
+				return;
+			}
+			finish({
+				code: 1,
+				stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+				stderr: Buffer.concat(stderrChunks).toString("utf8") || err.message,
+			});
+		});
+
+		child.on("close", (code) => {
+			if (signal?.aborted) {
+				finish({
+					code: 124,
+					stdout: "",
+					stderr: `${cmd[0]} timed out after ${TIMEOUT_MS / 1000}s`,
+				});
+				return;
+			}
+			finish({
+				code: code ?? 1,
+				stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+				stderr: Buffer.concat(stderrChunks).toString("utf8"),
+			});
+		});
+	});
+}
 
 // Tools print nothing (not "[]") when clean in some modes, so empty stdout means no findings.
 function parseJson<T>(stdout: string): T[] {
@@ -88,6 +171,7 @@ async function stepsFor(file: string, text: () => Promise<string>): Promise<Step
 				},
 			];
 		case ".go":
+			// Per-file: goimports only. Package-level golangci-lint (supersedes vet) runs in bin/lint to avoid cross-file false positives.
 			return [{ kind: "format", cmd: ["goimports", "-w", file] }];
 		case ".sh":
 		case ".bash":
@@ -138,7 +222,7 @@ async function stepsFor(file: string, text: () => Promise<string>): Promise<Step
 // - invalid UTF-8 is skipped rather than silently rewritten with replacement characters;
 // - `\r` is not in the character class, so CRLF line endings are preserved.
 async function trimTrailingWhitespace(file: string): Promise<void> {
-	const bytes = new Uint8Array(await Bun.file(file).arrayBuffer());
+	const bytes = await readFile(file);
 	if (bytes.includes(0)) return;
 	let text: string;
 	try {
@@ -147,20 +231,13 @@ async function trimTrailingWhitespace(file: string): Promise<void> {
 		return;
 	}
 	const trimmed = text.replace(/[ \t\v\f]+$/gm, "");
-	if (trimmed !== text) await Bun.write(file, trimmed);
+	if (trimmed !== text) await writeFile(file, trimmed, "utf8");
 }
 
 async function run(cmd: string[], cwd: string): Promise<RunResult | undefined> {
-	if (!Bun.which(cmd[0])) return undefined;
+	if (!which(cmd[0])) return undefined;
 	const signal = AbortSignal.timeout(TIMEOUT_MS);
-	const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe", signal });
-	const [stdout, stderr, code] = await Promise.all([
-		new Response(proc.stdout).text(),
-		new Response(proc.stderr).text(),
-		proc.exited,
-	]);
-	if (signal.aborted) return { code: 124, stdout: "", stderr: `${cmd[0]} timed out after ${TIMEOUT_MS / 1000}s` };
-	return { code, stdout, stderr };
+	return spawnProcess(cmd, cwd, signal);
 }
 
 // 1-based inclusive line ranges of `file` that differ from `before` (null: the file did not exist).
@@ -171,14 +248,12 @@ async function changedRanges(before: Uint8Array | null, file: string, cwd: strin
 		if (before) {
 			dir = await mkdtemp(path.join(os.tmpdir(), "format-lint-"));
 			oldPath = path.join(dir, "before");
-			await Bun.write(oldPath, before);
+			await writeFile(oldPath, before);
 		}
-		const proc = Bun.spawn(["git", "diff", "--no-index", "--no-ext-diff", "--no-color", "--unified=0", oldPath, file], {
+		const { stdout: out } = await spawnProcess(
+			["git", "diff", "--no-index", "--no-ext-diff", "--no-color", "--unified=0", oldPath, file],
 			cwd,
-			stdout: "pipe",
-			stderr: "pipe",
-		});
-		const [out] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+		);
 		const ranges: [number, number][] = [];
 		// Hunk header: `@@ -a[,b] +c[,d] @@`; d = 0 is a pure deletion, which adds no lines to report.
 		for (const m of out.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
@@ -206,8 +281,15 @@ export default function formatLint(pi: ExtensionAPI) {
 	pi.on("tool_call", async (event, ctx) => {
 		const file = targetFile(event.toolName, event.input, ctx.cwd);
 		if (!file) return;
-		const existing = Bun.file(file);
-		beforeCall.set(event.toolCallId, (await existing.exists()) ? new Uint8Array(await existing.arrayBuffer()) : null);
+		try {
+			beforeCall.set(event.toolCallId, new Uint8Array(await readFile(file)));
+		} catch (err: unknown) {
+			if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				beforeCall.set(event.toolCallId, null);
+			} else {
+				throw err;
+			}
+		}
 	});
 
 	pi.on("tool_result", async (event, ctx) => {
@@ -217,7 +299,7 @@ export default function formatLint(pi: ExtensionAPI) {
 		const file = targetFile(event.toolName, event.input, ctx.cwd);
 		if (!file || before === undefined) return;
 		// Successful write whose file is gone since (deleted or moved): nothing to format.
-		if (!(await Bun.file(file).exists())) return;
+		if (!existsSync(file)) return;
 
 		const notes: string[] = [];
 		// Report a missing tool once per edit, not once per step that uses it.
@@ -225,7 +307,7 @@ export default function formatLint(pi: ExtensionAPI) {
 		const name = path.basename(file);
 		const lints: Extract<Step, { kind: "lint" }>[] = [];
 
-		for (const step of await stepsFor(file, () => Bun.file(file).text())) {
+		for (const step of await stepsFor(file, () => readFile(file, "utf8"))) {
 			if (step.kind === "trim") {
 				await trimTrailingWhitespace(file);
 				continue;

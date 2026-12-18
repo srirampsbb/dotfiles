@@ -8,6 +8,9 @@ link-agent-files() {
 		echo "❌ Error: agents source directory '$src_dir' does not exist."
 		return 1
 	fi
+	if [[ ! -f "$src_dir/lsp-lint.md" ]]; then
+		echo "⚠️  Warning: '$src_dir/lsp-lint.md' is missing; AGENTS.md references it."
+	fi
 	ln -sf "$src_dir/AGENTS.md" AGENTS.md
 	rm -rf .agents
 	ln -s "$src_dir" .agents

@@ -159,8 +159,8 @@ check_file() {
 		;;
 	go)
 		print "==> Go: $f"
+		# Per-file: only gofmt/goimports. Package-level golangci-lint (govet superseded) runs after the loop.
 		if require_tool goimports "Go formatting and imports"; then run_check "$f" goimports -w "$f"; fi
-		if require_tool golangci-lint "Go linting"; then run_check "$f" golangci-lint run --fix "$f"; fi
 		;;
 	sh | bash)
 		print "==> Shell: $f"
@@ -210,6 +210,31 @@ check_file() {
 for f in "${CHANGED_FILES[@]}"; do
 	check_file "$f"
 done
+
+# Package-level Go lint: one golangci-lint invocation per package containing changed Go files.
+# Supersedes per-file golangci-lint + go vet; avoids false positives on cross-file symbols.
+typeset -a GO_CHANGED=()
+for f in "${CHANGED_FILES[@]}"; do
+	[[ "${(L)f:e}" == go ]] && GO_CHANGED+=("$f")
+done
+if (( ${#GO_CHANGED[@]} )) && require_tool golangci-lint "Go linting (package-level)"; then
+	typeset -A GO_PKGS
+	for f in "${GO_CHANGED[@]}"; do
+		# package directory, "." for repo root
+		local d=${f:h}
+		[[ -z "$d" ]] && d="."
+		GO_PKGS[$d]=1
+	done
+	if (( ${+GO_PKGS[.]} )); then
+		print "==> Go (package-level): ./..."
+		run_check "." golangci-lint run --fix ./...
+	else
+		for pkg in "${(k)GO_PKGS[@]}"; do
+			print "==> Go (package-level): $pkg"
+			run_check "$pkg" golangci-lint run --fix ./"$pkg"/...
+		done
+	fi
+fi
 
 print "----------------------------------------"
 integer exit_code=0
