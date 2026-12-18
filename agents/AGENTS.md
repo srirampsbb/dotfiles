@@ -1,5 +1,11 @@
 # Agent Instructions
 
+## workspace layout
+
+I use a multi-repo layout with the root at ~/work. only bare repos are fetched into ~/work/.bare/.
+For each task create a worktree in ~/work/worktrees/ containing the jira ticket in its name.
+confirm/get the jira ticket ID from the user before creating the worktree.
+
 ## Output Style
 
 - Keep all explanations and responses concise and direct. Avoid unnecessary preamble.
@@ -11,4 +17,5 @@
   ~/.dotfiles/bin/lint
   ```
 - process the output and fix any linter errors until the script says something like "Done: all checks completed"
-- when creating a PR or CR, check if the branch name or the repo root contains a jira ticket of the form clstr-xxxx or eng-xxxx in it. If it does, after creating the PR/CR, ask if I want to update the ticket with the link to PR/CR. If say yes, add the URL as a comment to the ticket using env var  JIRA_BASE_URL for the JIRA endpoint and env var JIRA_TOKEN as the token. If the call to JIRA fails, describe why. timeout in 5 seconds. don't retry
+- before pushing check whether the remote is GitHub or Gerrit and use appropriate commands
+- when creating a GitHub PR or Gerrit CR, check if the branch name or the repo root contains a jira ticket of the form clstr-xxxx or eng-xxxx in it. If it does not, ask user for a jira ticket. Then update that jira ticket with a link to the CR/PR as a comment. CHange its state to In Progress. use env var JIRA_BASE_URL for the JIRA endpoint and env var JIRA_TOKEN as the token.
