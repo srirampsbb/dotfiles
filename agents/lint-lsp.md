@@ -1,46 +1,29 @@
-# Post-Edit Lint & LSP Checks
+# AI Agent — Lint & Fix Before Commit
 
-## 0. Design — Two Workflows
+After editing files in a batch, before `git commit`: format, lint, vet, and fix.
 
-- **nvim — human workflow:** `conform` format on save + `nvim-lint` + live LSP (`basedpyright`/`gopls`/`shuck` `openFilesOnly`). Formats + shows diagnostics, **human fixes**. See `config/nvim/README.md`.
-- **Agents — agentic workflow:** `bin/lint` batch gate (1 invocation/tool, scoped) → `pullDiagnostics` + code actions. **Agent fixes**. This file is the agent workflow. Overall in `README.md`.
+## Run
 
-`.venv` never listed (`git ls-files`); `basedpyright` scoped `openFilesOnly`; stub noise stated, not hidden.
+```bash
+~/.dotfiles/bin/lint [files]      # omit files → staged/unstaged/untracked; --all → repo
+# then
+pullDiagnostics for modified files  # via LSP: basedpyright/gopls/shuck/lua_ls (openFilesOnly)
+```
 
-## 1. LSP Servers
+- `bin/lint` auto-fixes formatting (`ruff`, `prettier`, `shfmt`, `stylua`, `tombi`, `goimports`) — 1 invocation/tool, scoped to changed files. `.venv` ignored; stub noise (`reportUnknownMemberType`) stated, not hidden.
+- Vet is package-level (`basedpyright "${PY_FILES[@]}"` scoped, `golangci-lint ./<pkg>/...`, `zsh -n`, `lua --check`) — shown in `bin/lint` + LSP. Human fixes in nvim; **you fix** via code actions.
 
-| Lang   | Server                        | Notes                       |
-| ------ | ----------------------------- | --------------------------- |
-| Python | `basedpyright`                | `standard`, `openFilesOnly` |
-| Lua    | `lua-language-server`         | `vim` global, no format     |
-| Shell  | `shuck`                       | `.sh/.bash/.zsh/.zshrc`     |
-| JSON   | `vscode-json-language-server` | no format                   |
-| YAML   | `yamlls`                      | validate only               |
-| MD     | `marksman`                    | —                           |
-| Rust   | `rust_analyzer`               | —                           |
-| Go     | `gopls`                       | —                           |
+## Fix
 
-Disabled: `pyright`, `bashls`.
+1. Address `bin/lint` `!! FAILED CHECKS` / `!! ERROR:` (exit `1`=failed, `2`=tool missing, `3`=both) — re-run until clean.
+2. Pull LSP diagnostics for edited files, fix errors → warnings (prefer code actions).
+3. Re-run `bin/lint` + diagnostics until clean or blocked.
 
-## 2. Failure Policy
+LSP timeout/crash: retry once, else emit `ERROR: Missing or unavailable LSP "<server>" for <file>. <reason>`.
 
-- Missing LSP → `ERROR: Missing or unavailable LSP "<server>" for <file>. <reason>`
-- `lint` non-zero → verbatim `!! ERROR:`/`!! MISSING TOOLS:`/`!! FAILED CHECKS:`; codes `0` clean, `1` failed, `2` tool missing, `3` both.
-- `lint` ≠ LSP — error if either missing.
+## Output (4 sections, `None` if empty)
 
-## 3. Workflow (Agent Process + Fix)
-
-1. **Batch gate:** `~/.dotfiles/bin/lint [files]` (only `--all` if asked; 1 invocation/tool). Auto-fixes formatting; fix failures.
-2. **Diagnostics:** `pullDiagnostics` for modified files (workspace if asked). Fix errors → warnings via code actions.
-3. **Re-verify:** re-run `bin/lint` + diagnostics until clean or blocked.
-
-Transient LSP failure: retry once, else `ERROR:`.
-
-## 4. Output Summary
-
-`None` if empty.
-
-- **Lint Script:** exit code, files checked, auto-fixes, remaining `!!` lines.
-- **Diagnostics Fixed:** per-file fixes + what changed.
+- **Lint Script:** exit code, files checked, auto-fixes, `!!` lines.
+- **Diagnostics Fixed:** per-file fixes + change.
 - **Remaining Diagnostics:** unresolved + location + reason.
 - **LSP Status:** servers responding + `ERROR:` lines.
