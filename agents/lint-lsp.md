@@ -17,6 +17,7 @@ pullDiagnostics for modified files  # via LSP: basedpyright/gopls/shuck/lua_ls (
 
 1. Address `bin/lint` `!! FAILED CHECKS` / `!! ERROR:` (exit `1`=failed, `2`=tool missing, `3`=both) — re-run until clean.
 2. Pull LSP diagnostics for edited files, fix errors → warnings (prefer code actions).
+   - **Complex vet/LSP (signature change, import cycle, cross-file type):** take holistic view — `git diff --name-only $(git merge-base HEAD main)...HEAD` (or `main...HEAD`) → run `bin/lint` on all branch files and fix across package, not just the error's file.
 3. Re-run `bin/lint` + diagnostics until clean or blocked.
 
 LSP timeout/crash: retry once, else emit `ERROR: Missing or unavailable LSP "<server>" for <file>. <reason>`.
