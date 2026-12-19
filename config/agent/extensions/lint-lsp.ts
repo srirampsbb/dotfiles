@@ -18,11 +18,17 @@ if (!unwrapHashlineHeaderPath) {
 }
 if (!unwrapHashlineHeaderPath) unwrapHashlineHeaderPath = (p: string) => p;
 
-// Mirrors the nvim config (conform.nvim + nvim-lint) so agent edits end up in the same shape as editor saves.
+// SYNC: This dispatch must stay in sync with:
+//   1. bin/lint  (per-file check_file() + package-level Go lint)
+//   2. config/nvim/init.lua  (conform.nvim formatters_by_ft + nvim-lint linters_by_ft)
+//   3. agents/lint-lsp.md  (workflow: lint first, then LSP)
+//   4. README.lint-lsp.md  (canonical tool inventory)
+// Mirrors the nvim config so agent edits end up in the same shape as editor saves.
 // Shared by both pi and OMP (same .pi configDir, symlinked from config/agent/extensions).
 // Formatters run after each successful write/edit. LSP formatting is off globally (`lsp.formatOnWrite: false`),
 // so these hooks are the formatter of record.
 // Lint runs after formatting and reports only findings on lines this tool call added or changed.
+// Change a tool, flag, or filetype mapping in one → update all four.
 const MAX_OUTPUT = 4000;
 // Generous compared to conform's 500ms (which is for interactive saves); cold starts of prettier/ruff can be slow.
 const TIMEOUT_MS = 15_000;
@@ -145,6 +151,11 @@ const tombiFindings = (r: RunResult): Finding[] =>
 		text: m[2],
 	}));
 
+// Intentional divergence from bin/lint: zsh -n, lua-language-server --check, basedpyright CLI,
+// and golangci-lint are NOT run here. They are either (a) covered by LSP diagnostics
+// in agents/lint-lsp.md step 2 (shuck, lua_ls, basedpyright, gopls) or (b) too expensive
+// per-edit (golangci-lint needs package-level context, basedpyright scans workspace).
+// bin/lint remains the CI/batch fallback that runs them all. Keep this split.
 async function stepsFor(file: string, text: () => Promise<string>): Promise<Step[]> {
 	const ext = path.extname(file).toLowerCase();
 	if (ZSH_BASENAMES.has(path.basename(file))) return [{ kind: "format", cmd: ["shfmt", "-ln=zsh", "-w", file] }];
@@ -246,7 +257,7 @@ async function changedRanges(before: Uint8Array | null, file: string, cwd: strin
 	let dir: string | undefined;
 	try {
 		if (before) {
-			dir = await mkdtemp(path.join(os.tmpdir(), "format-lint-"));
+			dir = await mkdtemp(path.join(os.tmpdir(), "lint-lsp-"));
 			oldPath = path.join(dir, "before");
 			await writeFile(oldPath, before);
 		}

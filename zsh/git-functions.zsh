@@ -8,8 +8,8 @@ link-agent-files() {
 		echo "❌ Error: agents source directory '$src_dir' does not exist."
 		return 1
 	fi
-	if [[ ! -f "$src_dir/lsp-lint.md" ]]; then
-		echo "⚠️  Warning: '$src_dir/lsp-lint.md' is missing; AGENTS.md references it."
+	if [[ ! -f "$src_dir/lint-lsp.md" ]]; then
+		echo "⚠️  Warning: '$src_dir/lint-lsp.md' is missing; AGENTS.md references it."
 	fi
 	ln -sf "$src_dir/AGENTS.md" AGENTS.md
 	rm -rf .agents
@@ -381,7 +381,7 @@ EOF
 
 	local fetch_output=""
 	local source_ref=""
-	if (( is_fork )); then
+	if ((is_fork)); then
 		echo "   Fork PR — fetching via refs/pull/${pr_num}/head..."
 		source_ref="$local_branch"
 		if ! fetch_output="$(git -C "$repo_path" fetch origin "pull/${pr_num}/head:${local_branch}" 2>&1)"; then
@@ -419,8 +419,8 @@ EOF
 	local remote_tracking_ref="origin/${head_branch}"
 
 	# Determine correct creation strategy
-	if git -C "$repo_path" show-ref --verify --quiet "refs/heads/$local_branch" 2>/dev/null && \
-	   git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null; then
+	if git -C "$repo_path" show-ref --verify --quiet "refs/heads/$local_branch" 2>/dev/null &&
+		git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null; then
 		# Edge: branch already exists but not checked out — reuse without --track
 		if ! add_output="$(git -C "$repo_path" worktree add "$target_path" "$local_branch" 2>&1)"; then
 			echo "❌ Error: Failed to create worktree."
@@ -433,7 +433,7 @@ EOF
 			echo "$add_output"
 			return 1
 		fi
-	elif git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null && (( ! is_fork )); then
+	elif git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null && ((! is_fork)); then
 		if ! add_output="$(git -C "$repo_path" worktree add --track -b "$local_branch" "$target_path" "$remote_tracking_ref" 2>&1)"; then
 			echo "❌ Error: Failed to create worktree."
 			echo "$add_output"
@@ -446,7 +446,7 @@ EOF
 			return 1
 		fi
 		# Set upstream tracking for same-repo PRs if possible
-		if (( ! is_fork )) && git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null; then
+		if ((! is_fork)) && git -C "$repo_path" show-ref --verify --quiet "refs/remotes/$remote_tracking_ref" 2>/dev/null; then
 			git -C "$target_path" branch --set-upstream-to="$remote_tracking_ref" "$local_branch" 2>/dev/null || true
 		fi
 	fi
@@ -458,7 +458,7 @@ EOF
 	echo "✅ Worktree created successfully."
 	echo "📦 Repo: $(git -C "$repo_path" remote get-url origin 2>/dev/null)"
 	echo "🌿 Branch: $local_branch"
-	if (( is_fork )); then
+	if ((is_fork)); then
 		echo "   (fork PR — no upstream tracking)"
 	else
 		echo "   Tracking: $remote_tracking_ref"
@@ -480,7 +480,6 @@ EOF
 
 	link-agent-files
 }
-
 
 # Unified checkout for Gerrit CRs and GitHub PRs
 #

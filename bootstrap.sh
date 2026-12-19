@@ -224,6 +224,15 @@ else
 		warn "npm not found; skipping prettier"
 	fi
 
+	if command -v markdownlint >/dev/null 2>&1; then
+		log "markdownlint already installed; skipping"
+	elif command -v npm >/dev/null 2>&1; then
+		log "npm: installing markdownlint-cli"
+		npm install -g markdownlint-cli || warn "npm install markdownlint-cli failed"
+	else
+		warn "npm not found; skipping markdownlint"
+	fi
+
 	# bun: runtime omp launches. macOS gets it from the Brewfile. On Linux, unpack the
 	# official release zip directly: bun.sh/install edits ~/.zshrc and ~/.bashrc, which
 	# are symlinks into this repo.

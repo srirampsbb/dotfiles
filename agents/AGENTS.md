@@ -15,7 +15,7 @@ confirm/get the jira ticket ID from the user before creating the worktree.
 ## Post-Edit Workflow
 
 - After editing or creating code/config files (or when asked to validate code),
-  read and follow `.agents/lsp-lint.md` to run `~/.dotfiles/bin/lint`, resolve
+  read and follow `.agents/lint-lsp.md` to run `~/.dotfiles/bin/lint`, resolve
   LSP diagnostics, and emit the required summary.
 
 - before committing/pushing code check whether the remote is GitHub or Gerrit
