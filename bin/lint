@@ -5,11 +5,23 @@
 # if an earlier one fails, and the script exits non-zero at the end if any tool
 # was missing or any check failed.
 #
-# SYNC: Per-file dispatch must stay in sync with:
+# DESIGN — Batch gate (Tier 2+3), not per-file loop:
+#   Tier 1 (per-edit hook) lives in config/agent/extensions/lint-lsp.ts and does
+#   only cheap file-level formatting (ruff/prettier/shfmt/stylua/tombi format).
+#   This script is the authoritative batch gate that does file-aggregatable lint
+#   (ruff, prettier, shfmt, tombi lint, cfn-lint, markdownlint) + package-level
+#   vet (basedpyright, golangci-lint, lua_ls --check, zsh -n) in one invocation
+#   per tool (batched to PY_FILES/GO_FILES/etc buckets, not per-file). Scoped to
+#   CHANGED_FILES (or --all → git ls-files); .venv never listed (gitignored).
+#   basedpyright is scoped to PY_FILES only (openFilesOnly); workspace scan is
+#   not done — don't touch every random file. 3rd-party stub noise
+#   (reportUnknownMemberType) is stated, not auto-fixed via pyproject.toml.
+#
+# SYNC: Batch buckets + tool→flag mapping must stay in sync with:
 #   1. config/nvim/init.lua  (conform.nvim formatters_by_ft + nvim-lint linters_by_ft)
-#   2. config/agent/extensions/lint-lsp.ts  (stepsFor(), shared by pi+OMP)
-#   3. agents/lint-lsp.md  (workflow: lint first, then LSP)
-#   4. README.lint-lsp.md  (canonical tool inventory)
+#   2. config/agent/extensions/lint-lsp.ts  (format-only stepsFor())
+#   3. agents/lint-lsp.md  (workflow: hook format → lint gate → LSP)
+#   4. README.lint-lsp.md  (canonical tool inventory §2-4)
 # Change a tool, flag, or filetype mapping in one → update all four.
 #
 # Usage:
