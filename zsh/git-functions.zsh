@@ -633,18 +633,50 @@ gwa() {
 
 	_gw_ensure_fetch_refspecs "$selected_repo_path"
 
-	echo "🔄 Fetching latest refs from all remotes..."
-	local fetch_all_output
-	if ! fetch_all_output="$(git fetch --all --prune 2>&1)"; then
-		echo "❌ Error: Failed to fetch remotes in '$selected_repo_path'."
-		echo "$fetch_all_output"
-		return 1
+	# Large Gerrit repos (main: 7.9GB, 19k refs) are slow with `fetch --all`.
+	# Fetch only origin and stream progress so it doesn't look hung.
+	# Set GWA_NO_FETCH=1 to skip fetch entirely (use stale refs).
+	if [[ -n "${GWA_NO_FETCH:-}" ]]; then
+		echo "⏭️  Skipping fetch (GWA_NO_FETCH=1)."
+	else
+		echo "🔄 Fetching origin --prune (Ctrl-C to skip to branch picker)..."
+		local fetch_all_output="" _gwa_fetch_tmp _gwa_fetch_rc
+		_gwa_fetch_tmp="$(mktemp -t gwa-fetch.XXXXXX)"
+		# Stream progress to terminal AND capture to tmpfile (command substitution buffers, so we pipe through tee)
+		setopt localoptions noxtrace
+		git fetch origin --prune --prune-tags --progress --verbose 2>&1 | tee "$_gwa_fetch_tmp"; _gwa_fetch_rc=${pipestatus[1]:-$?}
+		fetch_all_output="$(<"$_gwa_fetch_tmp")"
+		rm -f "$_gwa_fetch_tmp"
+		if (( _gwa_fetch_rc != 0 )); then
+			echo "❌ Error: Failed to fetch origin in '$selected_repo_path' (exit $_gwa_fetch_rc)."
+			echo "$fetch_all_output" | head -n 30 | sed 's/^/   /'
+			echo "   Hint: re-run with GWA_NO_FETCH=1 gwa to use cached refs."
+			return 1
+		fi
 	fi
 
 	local remote_branches
 	remote_branches="$(git branch -r --format='%(refname:short)' | grep -v ' -> ' | sort -u)"
 	if [[ -z "$remote_branches" ]]; then
-		echo "❌ Error: No remote branches found in '$selected_repo_path'."
+		echo "❌ No remote branches in '$selected_repo_path'."
+		echo "   Remotes:"
+		git remote -v 2>&1 | sed 's/^/     /' || true
+		echo "   Fetch refspecs:"
+		if ! git config --get-regexp 'remote\\..*\\.fetch' 2>&1 | sed 's/^/     /'; then
+			echo "     (none — bare repo missing fetch refspec; _gw_ensure should have added it)"
+		fi
+		local _gwa_head_count
+		_gwa_head_count="$(git for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null | wc -l | tr -d ' ')"
+		if [[ -n "$_gwa_head_count" && "$_gwa_head_count" != "0" ]]; then
+			echo "   Bare repo has $_gwa_head_count local refs/heads (mirror-style bare repo)."
+		fi
+		if [[ -n "${fetch_all_output:-}" ]]; then
+			echo "   Last fetch output:"
+			echo "$fetch_all_output" | head -n 20 | sed 's/^/     /'
+		fi
+		echo ""
+		echo "   Heal: fetch refspec was auto-added; re-run 'gwa' to refetch."
+		echo "   Debug: git -C '$selected_repo_path' fetch --all --prune --verbose"
 		return 1
 	fi
 
