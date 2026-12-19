@@ -7,11 +7,11 @@ After editing files in a batch, before `git commit`: format, lint, vet, and fix.
 ```bash
 ~/.dotfiles/bin/lint [files]      # no files → auto-detect staged + unstaged + untracked (non-ignored); --all → full repo (git ls-files)
 # then
-pullDiagnostics for modified files  # via LSP: basedpyright/gopls/shuck/lua_ls (openFilesOnly)
+pullDiagnostics for modified files  # via LSP: basedpyright (py), gopls (go), shuck (sh/bash/zsh), lua_ls (lua), jsonls (json), yamlls (yaml), marksman (md), rust_analyzer (rs) — openFilesOnly
 ```
 
 - `bin/lint` auto-fixes formatting (`ruff`, `prettier`, `shfmt`, `stylua`, `tombi`, `goimports`) — 1 invocation/tool, scoped to changed files. `.venv` ignored; stub noise (`reportUnknownMemberType`) stated, not hidden.
-- Vet is package-level (`basedpyright "${PY_FILES[@]}"` scoped, `golangci-lint ./<pkg>/...`, `zsh -n`, `lua --check`) — shown in `bin/lint` + LSP. Human fixes in nvim; **you fix** via code actions.
+- Vet is package-level (`basedpyright "${PY_FILES[@]}"` scoped, `golangci-lint ./<pkg>/...`, `zsh -n`, `lua --check`) — shown in `bin/lint` + LSP. **you fix** via code actions.
 
 ## Fix
 
