@@ -138,81 +138,125 @@ trim_trailing_whitespace() {
 	perl -pi -e 's/[ \t\x0b\x0c]+(?=\r?$)//' "$f"
 }
 
-# Per-file dispatch. Each branch runs via run_check so one failing tool
-# doesn't stop the rest, while still exiting non-zero at the end.
-check_file() {
-	local f=$1 base=${1:t} ext=${(L)1:e}
+# ── Batch buckets (all batch mode: one invocation per tool, not per file) ──
+typeset -a PY_FILES=()
+typeset -a GO_FILES=()
+typeset -a SH_FILES=()
+typeset -a ZSH_FILES=()
+typeset -a LUA_FILES=()
+typeset -a TOML_FILES=()
+typeset -a JSON_FILES=()
+typeset -a YAML_FILES=()
+typeset -a CFN_FILES=()
+typeset -a MD_FILES=()
 
-	if is_zsh_file "$base"; then
-		print "==> Zsh: $f"
-		if require_tool shfmt "zsh formatting"; then run_check "$f" shfmt -ln=zsh -w "$f"; fi
-		if require_tool zsh "zsh syntax check"; then run_check "$f" zsh -n "$f"; fi
-		return
-	fi
-
-	case "$ext" in
-	py)
-		print "==> Python: $f"
-		if require_tool ruff "Python formatting and imports"; then
-			run_check "$f" ruff check --fix --force-exclude "$f"
-			run_check "$f" ruff format --force-exclude "$f"
-			run_check "$f" ruff check --select I --fix --force-exclude "$f"
-		fi
-		if require_tool basedpyright "Python type checking"; then run_check "$f" basedpyright "$f"; fi
-		;;
-	go)
-		print "==> Go: $f"
-		# Per-file: only gofmt/goimports. Package-level golangci-lint (govet superseded) runs after the loop.
-		if require_tool goimports "Go formatting and imports"; then run_check "$f" goimports -w "$f"; fi
-		;;
-	sh | bash)
-		print "==> Shell: $f"
-		if require_tool shfmt "shell formatting"; then run_check "$f" shfmt -w "$f"; fi
-		;;
-	lua)
-		print "==> Lua: $f"
-		if require_tool stylua "Lua formatting"; then run_check "$f" stylua "$f"; fi
-		if require_tool lua-language-server "Lua checks"; then
-			run_check "$f" lua-language-server --check "$f" --checklevel=Warning
-		fi
-		;;
-	toml)
-		print "==> TOML: $f"
-		if require_tool tombi "TOML formatting and linting"; then
-			run_check "$f" tombi format "$f"
-			run_check "$f" tombi lint --quiet "$f"
-		fi
-		;;
-	json | jsonc)
-		print "==> JSON: $f"
-		if require_tool prettier "JSON formatting"; then run_check "$f" prettier --write "$f"; fi
-		;;
-	yml | yaml)
-		print "==> YAML: $f"
-		if require_tool prettier "YAML formatting"; then run_check "$f" prettier --write "$f"; fi
-		# cfn-lint only on CloudFormation templates (same test as nvim and the hook).
-		if grep -qE "AWSTemplateFormatVersion|Type:[[:space:]]*[\"']?AWS::" "$f"; then
-			if require_tool cfn-lint "CloudFormation linting"; then run_check "$f" cfn-lint "$f"; fi
-		fi
-		;;
-	md)
-		print "==> Markdown: $f"
-		if require_tool prettier "Markdown formatting"; then run_check "$f" prettier --write "$f"; fi
-		if require_tool markdownlint "Markdown linting"; then run_check "$f" markdownlint "$f"; fi
-		;;
-	mdx)
-		# nvim has no formatter or linter for mdx, so it only gets whitespace trimming.
-		trim_trailing_whitespace "$f"
-		;;
-	*)
-		trim_trailing_whitespace "$f"
-		;;
-	esac
-}
-
+# Classify every file into buckets. No tool is invoked here — batch runs below.
 for f in "${CHANGED_FILES[@]}"; do
-	check_file "$f"
+	base=${f:t} ext=${(L)f:e}
+	if is_zsh_file "$base"; then
+		ZSH_FILES+=("$f")
+		continue
+	fi
+	case "$ext" in
+	py)   PY_FILES+=("$f") ;;
+	go)   GO_FILES+=("$f") ;;
+	sh|bash) SH_FILES+=("$f") ;;
+	lua)  LUA_FILES+=("$f") ;;
+	toml) TOML_FILES+=("$f") ;;
+	json|jsonc) JSON_FILES+=("$f") ;;
+	yml|yaml)
+		YAML_FILES+=("$f")
+		if grep -qE "AWSTemplateFormatVersion|Type:[[:space:]]*[\"']?AWS::" "$f" 2>/dev/null; then
+			CFN_FILES+=("$f")
+		fi
+		;;
+	md)   MD_FILES+=("$f") ;;
+	mdx)  trim_trailing_whitespace "$f" ;;
+	*)    trim_trailing_whitespace "$f" ;;
+	esac
 done
+
+# ── Batched tool invocations (one per tool) ──
+
+# Python: ruff (3 passes) + basedpyright
+if (( ${#PY_FILES[@]} )); then
+	if require_tool ruff "Python formatting and imports"; then
+		print "==> Python (ruff): ${#PY_FILES[@]} file(s)"
+		run_check "(python ruff)" ruff check --fix --force-exclude "${PY_FILES[@]}"
+		run_check "(python ruff)" ruff format --force-exclude "${PY_FILES[@]}"
+		run_check "(python ruff)" ruff check --select I --fix --force-exclude "${PY_FILES[@]}"
+	fi
+	if require_tool basedpyright "Python type checking"; then
+		print "==> Python (type check): ${#PY_FILES[@]} file(s)"
+		run_check "(python batch)" basedpyright "${PY_FILES[@]}"
+	fi
+fi
+
+# Go: goimports (batch) + golangci-lint (package-level, already batch)
+if (( ${#GO_FILES[@]} )) && require_tool goimports "Go formatting and imports"; then
+	print "==> Go (goimports): ${#GO_FILES[@]} file(s)"
+	run_check "(go batch)" goimports -w "${GO_FILES[@]}"
+fi
+
+# Shell: shfmt
+if (( ${#SH_FILES[@]} )) && require_tool shfmt "shell formatting"; then
+	print "==> Shell (shfmt): ${#SH_FILES[@]} file(s)"
+	run_check "(shell batch)" shfmt -w "${SH_FILES[@]}"
+fi
+
+# Zsh: shfmt + syntax check
+if (( ${#ZSH_FILES[@]} )); then
+	if require_tool shfmt "zsh formatting"; then
+		print "==> Zsh (shfmt): ${#ZSH_FILES[@]} file(s)"
+		run_check "(zsh batch)" shfmt -ln=zsh -w "${ZSH_FILES[@]}"
+	fi
+	if require_tool zsh "zsh syntax check"; then
+		print "==> Zsh (syntax): ${#ZSH_FILES[@]} file(s)"
+		for zf in "${ZSH_FILES[@]}"; do
+			run_check "$zf" zsh -n "$zf"
+		done
+	fi
+fi
+
+# Lua: stylua (batch) + lua-language-server (per-file, no batch API)
+if (( ${#LUA_FILES[@]} )); then
+	if require_tool stylua "Lua formatting"; then
+		print "==> Lua (stylua): ${#LUA_FILES[@]} file(s)"
+		run_check "(lua batch)" stylua "${LUA_FILES[@]}"
+	fi
+	if require_tool lua-language-server "Lua checks"; then
+		print "==> Lua (check): ${#LUA_FILES[@]} file(s)"
+		for lf in "${LUA_FILES[@]}"; do
+			run_check "$lf" lua-language-server --check "$lf" --checklevel=Warning
+		done
+	fi
+fi
+
+# TOML: tombi format + lint (both batch)
+if (( ${#TOML_FILES[@]} )) && require_tool tombi "TOML formatting and linting"; then
+	print "==> TOML (tombi): ${#TOML_FILES[@]} file(s)"
+	run_check "(toml batch)" tombi format "${TOML_FILES[@]}"
+	run_check "(toml batch)" tombi lint --quiet "${TOML_FILES[@]}"
+fi
+
+# Prettier: single invocation for all JSON/YAML/Markdown
+typeset -a PRETTIER_FILES=("${JSON_FILES[@]}" "${YAML_FILES[@]}" "${MD_FILES[@]}")
+if (( ${#PRETTIER_FILES[@]} )) && require_tool prettier "formatting (JSON/YAML/Markdown)"; then
+	print "==> Prettier: ${#PRETTIER_FILES[@]} file(s)"
+	run_check "(prettier batch)" prettier --write "${PRETTIER_FILES[@]}"
+fi
+
+# CloudFormation: cfn-lint (batch)
+if (( ${#CFN_FILES[@]} )) && require_tool cfn-lint "CloudFormation linting"; then
+	print "==> CloudFormation (cfn-lint): ${#CFN_FILES[@]} file(s)"
+	run_check "(cfn batch)" cfn-lint "${CFN_FILES[@]}"
+fi
+
+# Markdown: markdownlint (batch)
+if (( ${#MD_FILES[@]} )) && require_tool markdownlint "Markdown linting"; then
+	print "==> Markdown (lint): ${#MD_FILES[@]} file(s)"
+	run_check "(markdown batch)" markdownlint "${MD_FILES[@]}"
+fi
 
 # Package-level Go lint: one golangci-lint invocation per package containing changed Go files.
 # Supersedes per-file golangci-lint + go vet; avoids false positives on cross-file symbols.
