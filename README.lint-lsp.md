@@ -1,29 +1,29 @@
 # Lint + LSP Tool Inventory
 
-> **SYNC CONTRACT — keep these 4 in lock-step:**
+> **SYNC CONTRACT — keep these 3 in lock-step:**
 >
-> 1. `bin/lint` — batch buckets + batched tool invocations (Tier 2+3 gate; 1 invocation/tool)
+> 1. `bin/lint` — batch buckets + batched tool invocations (1 invocation/tool; shared gate)
 > 2. `config/nvim/init.lua` — `conform.formatters_by_ft` + `config/nvim/lua/kickstart/plugins/lint.lua` `linters_by_ft`
-> 3. `config/agent/extensions/lint-lsp.ts` — format-only `stepsFor()` (Tier 1 per-edit hook; pi + OMP)
-> 4. `agents/lint-lsp.md` — agent workflow (hook format → batch gate → LSP)
+> 3. `agents/lint-lsp.md` — agent workflow (batch gate → LSP)
 >
-> **Rule:** change a tool, flag, or filetype mapping in one → update all four + this file.
+> **Rule:** change a tool, flag, or filetype mapping in one → update all three + this file.
 > Verify with `bin/lint --all` and `bin/check-tooling`.
 
 ---
 
-## 0. Architecture — Tier 1 Hook vs Tier 2+3 Batch Gate
+## 0. Architecture — No Per-Edit Hook, Batch Gate Owns Formatting
 
-- **Tier 1 — Per-edit hook (`lint-lsp.ts`):** **pi + OMP agentic harnesses only — does NOT run in nvim.** File-level, cheap, mutating. Only **formatters** (`ruff`, `prettier`, `shfmt`, `stylua`, `tombi format`, `trim`, `goimports`) on the single file just written via `write`/`edit` tool. No lint/vet — those batch better. Reports formatter failures as `additionalContext`. `lsp.formatOnWrite:false` in `init.lua` §7 is nvim-only (`conform` owns nvim formatting); the hook is the formatter of record for agent edits that bypass nvim. nvim's parallel Tier 1 is `conform.nvim` `format_on_save` (same `formatters_by_ft` mapping, 500ms); the hook mirrors it for pi/OMP.
-- **Tier 2+3 — Batch gate (`bin/lint`):** shared by nvim and agents. One invocation per tool over `CHANGED_FILES` buckets (`PY_FILES`, `GO_FILES`, `SH_FILES`, `ZSH_FILES`, `LUA_FILES`, `TOML_FILES`, `JSON_FILES`, `YAML_FILES`, `CFN_FILES`, `MD_FILES`). File-aggregatable lint (ruff 3-pass, prettier, shfmt, stylua, tombi lint, cfn-lint, markdownlint) + package-level vet (basedpyright scoped to `PY_FILES`, golangci-lint per-package derived from changed Go dirs, lua_ls --check, zsh -n). Scoped — never workspace; `.venv` never listed (`git ls-files` excludes ignored). `basedpyright` uses `diagnosticMode: openFilesOnly`, `typeCheckingMode: standard`, `autoSearchPaths:true` — follows deps for signatures, reports only in listed files. If 3rd-party stub noise (`reportUnknownMemberType`) appears, **state it, don't auto-create `pyproject.toml`**.
+`config/agent/extensions/lint-lsp.ts` was deleted — there is no agentic per-edit hook. Formatting is not done on `write`/`edit`; it is owned by the batch gate.
 
-**Function:** hook fixes formatting instantly for agent edits; batch gate gives full lint/vet inputs for agent to determine subset to fix.
+- **nvim (human edits):** `conform.nvim` `format_on_save` (500ms, `formatters_by_ft` in `init.lua` §7) + `nvim-lint` on `BufEnter`/`BufWritePost`/`InsertLeave`. `lsp.formatOnWrite:false` — LSP never formats. Same formatter map as batch gate.
+- **Batch gate (`bin/lint`) — shared by nvim and agents:** one invocation per tool over `CHANGED_FILES` buckets (`PY_FILES`, `GO_FILES`, `SH_FILES`, `ZSH_FILES`, `LUA_FILES`, `TOML_FILES`, `JSON_FILES`, `YAML_FILES`, `CFN_FILES`, `MD_FILES`). File-aggregatable lint (ruff 3-pass, prettier, shfmt, stylua, tombi lint, cfn-lint, markdownlint) + package-level vet (basedpyright scoped to `PY_FILES`, golangci-lint per-package derived from changed Go dirs, lua_ls --check, zsh -n). Scoped — never workspace; `.venv` never listed (`git ls-files` excludes ignored). `basedpyright` uses `diagnosticMode: openFilesOnly`, `typeCheckingMode: standard`, `autoSearchPaths:true` — follows deps for signatures, reports only in listed files. If 3rd-party stub noise (`reportUnknownMemberType`) appears, **state it, don't auto-create `pyproject.toml`**.
+
+**Function:** batch gate gives full lint/vet inputs for agent/human to determine subset to fix; nvim `conform` handles human save-time formatting.
 
 **Boundaries:**
 
-- Hook never spawns `basedpyright` CLI or `golangci-lint` (needs package context, 10-100x cost) — delegated to batch gate. Hook also never assumes workspace scan — changed-files only. Full picture is `bin/lint --all` gate.
+- No agentic hook — `lint-lsp.ts` deleted. No per-edit `basedpyright` CLI or `golangci-lint` sponsorship.
 - Batch gate never scans workspace unscoped — `basedpyright "${PY_FILES[@]}"` only.
-- nvim never runs the hook; pi/OMP never run `conform`. SYNC contract keeps their formatter maps identical.
 - Formatting is file-level (batch via `tool files...`), vet is package-level (`golangci-lint ./pkg/...` per derived pkg, not hardcoded `pkg/`).
 
 ---
@@ -42,26 +42,26 @@
 
 `bin/check-tooling` verifies all of the above (`TOOLS` + `LSP_PAIRS`); run it after bootstrap.
 
-## 2. Formatters — auto-fix in place (Tier 1 hook + Tier 2+3 batch)
+## 2. Formatters — auto-fix in place (nvim `conform` + batch gate `bin/lint`)
 
-Batch gate `bin/lint` batches to **one invocation per tool** over buckets; hook `lint-lsp.ts` mirrors nvim `conform` per-file.
+Batch gate batches to **one invocation per tool** over buckets; nvim `conform` mirrors per-save.
 
-| Extension / basename                                             | Tool            | Command (batch gate `bin/lint`)                                                                            | nvim `conform`                                     | Hook `lint-lsp.ts` (Tier 1)                                                       |
-| ---------------------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `.py`                                                            | `ruff`          | `ruff check --fix` → `ruff format` → `ruff check --select I --fix` on `${PY_FILES[@]}` (`--force-exclude`) | `ruff_fix`, `ruff_format`, `ruff_organize_imports` | same 3 `ruff` file-level, `--exit-zero`                                           |
-| `.go`                                                            | `goimports`     | `goimports -w` on `${GO_FILES[@]}` (batch)                                                                 | `goimports`                                        | `goimports -w` file                                                               |
-| `.go` (pkg)                                                      | `golangci-lint` | `golangci-lint run --fix ./<pkg>/...` per derived pkg (or `./...` if root) — package-level vet             | —                                                  | — (deferred to batch gate; expensive, needs pkg context; LSP `gopls` covers live) |
-| `.sh`, `.bash`                                                   | `shfmt`         | `shfmt -w` on `${SH_FILES[@]}` (batch)                                                                     | `shfmt`                                            | `shfmt -w` file                                                                   |
-| `.zsh` + `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.zlogout` | `shfmt`         | `shfmt -ln=zsh -w` on `${ZSH_FILES[@]}` (batch)                                                            | `shfmt_zsh` (`shfmt -ln=zsh --filename`)           | `shfmt -ln=zsh -w` file                                                           |
-| `.lua`                                                           | `stylua`        | `stylua` on `${LUA_FILES[@]}` (batch)                                                                      | `stylua`                                           | `stylua` file                                                                     |
-| `.toml`                                                          | `tombi`         | `tombi format` on `${TOML_FILES[@]}` (batch)                                                               | `tombi`                                            | `tombi format` file                                                               |
-| `.json`, `.jsonc`, `.yml`, `.yaml`, `.md`                        | `prettier`      | `prettier --write` on `${PRETTIER_FILES[@]}` (single invocation for JSON+YAML+MD)                          | `prettier`                                         | `prettier --write` file                                                           |
-| `.mdx`, other                                                    | —               | `trim_trailing_whitespace` (preserve CRLF, skip binary/NUL, skip invalid UTF-8)                            | `trim_whitespace` (`_` fallback)                   | `trim`                                                                            |
-| `*`                                                              | `zsh`           | `zsh -n` syntax check per-file (zsh files, batch gate only)                                                | —                                                  | —                                                                                 |
+| Extension / basename                                             | Tool            | Command (batch gate `bin/lint`)                                                                            | nvim `conform`                                     |
+| ---------------------------------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `.py`                                                            | `ruff`          | `ruff check --fix` → `ruff format` → `ruff check --select I --fix` on `${PY_FILES[@]}` (`--force-exclude`) | `ruff_fix`, `ruff_format`, `ruff_organize_imports` |
+| `.go`                                                            | `goimports`     | `goimports -w` on `${GO_FILES[@]}` (batch)                                                                 | `goimports`                                        |
+| `.go` (pkg)                                                      | `golangci-lint` | `golangci-lint run --fix ./<pkg>/...` per derived pkg (or `./...` if root) — package-level vet             | — (batch gate only; `gopls` covers live)           |
+| `.sh`, `.bash`                                                   | `shfmt`         | `shfmt -w` on `${SH_FILES[@]}` (batch)                                                                     | `shfmt`                                            |
+| `.zsh` + `.zshrc`, `.zshenv`, `.zprofile`, `.zlogin`, `.zlogout` | `shfmt`         | `shfmt -ln=zsh -w` on `${ZSH_FILES[@]}` (batch)                                                            | `shfmt_zsh` (`shfmt -ln=zsh --filename`)           |
+| `.lua`                                                           | `stylua`        | `stylua` on `${LUA_FILES[@]}` (batch)                                                                      | `stylua`                                           |
+| `.toml`                                                          | `tombi`         | `tombi format` on `${TOML_FILES[@]}` (batch)                                                               | `tombi`                                            |
+| `.json`, `.jsonc`, `.yml`, `.yaml`, `.md`                        | `prettier`      | `prettier --write` on `${PRETTIER_FILES[@]}` (single invocation for JSON+YAML+MD)                          | `prettier`                                         |
+| `.mdx`, other                                                    | —               | `trim_trailing_whitespace` (preserve CRLF, skip binary/NUL, skip invalid UTF-8)                            | `trim_whitespace` (`_` fallback)                   |
+| `*`                                                              | `zsh`           | `zsh -n` syntax check per-file (zsh files, batch gate only)                                                | —                                                  |
 
-## 3. Linters & Vet — reported after formatting (Tier 2+3 batch gate; hook is format-only)
+## 3. Linters & Vet — reported after formatting (batch gate `bin/lint`)
 
-Hook `lint-lsp.ts` is **format-only** — no `ruff --json`/`markdownlint`/`cfn-lint`/`tombi lint` there. They batch in `bin/lint` to one invocation/tool.
+All lint/vet batches in `bin/lint` to one invocation/tool.
 
 | Filetype                | Tool                  | Command (batch gate `bin/lint`)                                                          | Notes                                                                                     |
 | ----------------------- | --------------------- | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -75,9 +75,7 @@ Hook `lint-lsp.ts` is **format-only** — no `ruff --json`/`markdownlint`/`cfn-l
 
 `nvim-lint` (`lint.lua`) configures `markdownlint` + `tombi` only; `cfn-lint` via `config/nvim/lua/custom/plugins/cfn-lint.lua` (conditional on `AWSTemplateFormatVersion`/`AWS::`), and `ruff` via `conform` + `basedpyright` LSP — one linter per language.
 
-> **Why hook skips vet/lint:** `zsh -n`, `lua-language-server --check`, `basedpyright` CLI, `golangci-lint` are either covered by live LSP (`shuck`, `lua_ls`, `basedpyright`, `gopls` with `openFilesOnly`) or too expensive per-edit (package context, workspace scan). `bin/lint` is the batch/CI fallback that runs them batched and scoped. Hook stays fast and scoped to the edited file.
-
-## 4. LSP servers — live counterpart to vet (Tier 1 live, Tier 3 truth is batch)
+## 4. LSP servers — live counterpart to vet (batch gate is truth, LSP is live)
 
 | Language | nvim name       | OMP `lsp.json` key            | Binary                                          | Notes                                                                            |
 | -------- | --------------- | ----------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -94,7 +92,7 @@ Disabled: `pyright`, `bashls` (must stay off). `.venv` diagnostics never emitted
 
 ## 5. How to update safely
 
-1. Edit **all four** sync peers (see top: batch gate buckets + tool→flag mapping).
+1. Edit **all three** sync peers (see top: batch gate buckets + tool→flag mapping).
 2. If adding a tool: add to `Brewfile` + `bootstrap.sh` install block + `bin/check-tooling` (`TOOLS` or `LSP_PAIRS`) + tables above.
 3. Run `bin/check-tooling` and `bin/lint --all` before opening a PR (batch mode: ~1 invocation/tool).
 4. Bump `packages.md` if user-visible.
@@ -106,8 +104,7 @@ Disabled: `pyright`, `bashls` (must stay off). `.venv` diagnostics never emitted
 
 ## 7. References
 
-- `bin/lint` header — design (Tier 1 vs Tier 2+3), batch buckets, scoped basedpyright, ignore-noise policy
+- `bin/lint` header — design (batch gate, scoped basedpyright, ignore-noise policy)
 - `config/nvim/init.lua` §7 — sync notice (formatters_by_ft)
-- `config/agent/extensions/lint-lsp.ts` — Tier 1 format-only, boundaries
 - `config/nvim/lua/kickstart/plugins/lint.lua` — nvim-lint linters
-- `agents/lint-lsp.md` — post-edit workflow (hook → batch gate → LSP)
+- `agents/lint-lsp.md` — post-edit workflow (batch gate → LSP)

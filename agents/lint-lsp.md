@@ -1,10 +1,11 @@
 # Post-Edit Lint & LSP Checks
 
-## 0. Design — Two Layers, Not Redundant
+## 0. Design — Batch Gate Owns Formatting
 
-- **Tier 1 — Per-edit hook (`config/agent/extensions/lint-lsp.ts`):** **pi + OMP only — does NOT run in nvim** (nvim's parallel Tier 1 is `conform.nvim` `format_on_save` in `init.lua` §7 with same `formatters_by_ft`; `lsp.formatOnWrite:false` there is nvim-only). File-level, cheap, mutating. Runs only **formatters** (`ruff --fix`/`ruff format`/`ruff --select I`, `goimports -w`, `shfmt [-ln=zsh] -w`, `stylua`, `tombi format`, `prettier --write`, `trim`) on the single file the agent just wrote. No lint/vet here — that batches better. Reports `additionalContext` on formatter failure only.
-- **Tier 2+3 — Batch gate (`bin/lint`):** file-aggregatable lint + package-level vet, **one invocation per tool** batched over `CHANGED_FILES` buckets (`PY_FILES`, `GO_FILES`, `SH_FILES`, `ZSH_FILES`, `LUA_FILES`, `TOML_FILES`, `JSON_FILES`, `YAML_FILES`, `CFN_FILES`, `MD_FILES`). Scoped — never workspace scan. `basedpyright "${PY_FILES[@]}"` scoped to changed files with `openFilesOnly` (follows deps for signatures, reports only in listed files); `golangci-lint` per-package (`./...` or `./pkg/...` derived from changed Go file dirs, not hardcoded `pkg/`). `.venv`/`site-packages` never listed (`git ls-files` excludes ignored); if stub noise (`reportUnknownMemberType`) appears, **state it, don't create `pyproject.toml`** to auto-ignore.
-- **Formatting is file-level, vet is package-level** — hook does formatting at file-level (cheap, parallelizable via `prettier --write files...` etc); vet needs package context so it lives in batch gate + live LSP, not per-file CLI.
+No per-edit hook — `config/agent/extensions/lint-lsp.ts` was removed. Agents do not auto-format on `write`/`edit`; formatting is owned by the batch gate.
+
+- **nvim Tier 1 (human edits):** `conform.nvim` `format_on_save` in `config/nvim/init.lua` §7 with `formatters_by_ft` (`ruff_fix`/`ruff_format`/`ruff_organize_imports`, `goimports`, `shfmt`, `stylua`, `tombi`, `prettier`, `trim`). `lsp.formatOnWrite:false` — LSP never formats. `nvim-lint` (`lint.lua`) runs `markdownlint`/`tombi` on `BufEnter`/`BufWritePost`.
+- **Batch gate (`bin/lint`) — shared by nvim and agents, single invocation per tool:** file-aggregatable lint (ruff 3-pass, prettier, shfmt, stylua, tombi lint, cfn-lint, markdownlint) + package-level vet (basedpyright scoped to `PY_FILES`, golangci-lint per-package derived from changed Go dirs, lua_ls --check, zsh -n) batched over `CHANGED_FILES` buckets (`PY_FILES`, `GO_FILES`, `SH_FILES`, `ZSH_FILES`, `LUA_FILES`, `TOML_FILES`, `JSON_FILES`, `YAML_FILES`, `CFN_FILES`, `MD_FILES`). Scoped — never workspace scan. `basedpyright "${PY_FILES[@]}"` with `openFilesOnly` (follows deps for signatures, reports only in listed files); `golangci-lint` per-package (`./...` or `./pkg/...` derived from changed Go file dirs, not hardcoded `pkg/`). `.venv`/`site-packages` never listed (`git ls-files` excludes ignored); if stub noise (`reportUnknownMemberType`) appears, **state it, don't create `pyproject.toml`**.
 
 **Lint vs Vet vs LSP:**
 
@@ -36,10 +37,9 @@ Disabled (do not use/substitute): `pyright`, `bashls`.
 
 ## 3. Workflow
 
-1. **Hook (automatic):** `lint-lsp.ts` formats the file the agent just edited. Fix formatter failures it reports before continuing.
-2. **Batch gate:** `~/.dotfiles/bin/lint [files]` (only `--all` if asked — it batches to one invocation/tool; do not re-run per-file). Note auto-fixes; fix failures before continuing. This covers lint (file-aggregatable) + vet (package-level, scoped to changed files).
-3. **Diagnostics:** Discover LSP tools, pull diagnostics for modified/new files (workspace only if asked), fix errors then warnings (prefer LSP code actions; respect no-format servers). LSP here is vet's live counterpart — batch CLI is truth, LSP is live.
-4. **Re-verify:** Re-run `bin/lint` + diagnostics on edited files until clean or blocked.
+1. **Batch gate:** `~/.dotfiles/bin/lint [files]` (only `--all` if asked — it batches to one invocation/tool). Note auto-fixes; fix failures before continuing. This covers lint (file-aggregatable) + vet (package-level, scoped to changed files).
+2. **Diagnostics:** Discover LSP tools, pull diagnostics for modified/new files (workspace only if asked), fix errors then warnings (prefer LSP code actions; respect no-format servers).
+3. **Re-verify:** Re-run `bin/lint` + diagnostics on edited files until clean or blocked.
 
 LSP mid-workflow failure (crash/timeout/bad response): record exact error + server/file/step, retry once if transient, else emit `ERROR:` per §2.
 
@@ -47,7 +47,6 @@ LSP mid-workflow failure (crash/timeout/bad response): record exact error + serv
 
 End with four sections (`None` if empty):
 
-- **Hook (`lint-lsp.ts`):** formatter results for edited file(s).
 - **Lint Script (`~/.dotfiles/bin/lint`):** exit code, files checked, auto-fixes, remaining errors, `!!` lines.
 - **Diagnostics Fixed (LSP):** errors/warnings fixed per file + what changed.
 - **Remaining Diagnostics:** unresolved issues + location + reason.
