@@ -1,9 +1,11 @@
-# Lint + LSP Tool Inventory
+# Agent Lint + LSP — Batch Gate (Shared Tool Inventory)
 
+> **Scope:** this file is the **agent/batch/CI view**. nvim's save-time view lives in [`config/nvim/README.md`](config/nvim/README.md) (nvim-specific section). Overall picture with both workflows in [`README.md`](./README.md) § Linting & Formatting.
+>
 > **SYNC CONTRACT — keep these 3 in lock-step:**
 >
-> 1. `bin/lint` — batch buckets + batched tool invocations (1 invocation/tool; shared gate)
-> 2. `config/nvim/init.lua` — `conform.formatters_by_ft` + `config/nvim/lua/kickstart/plugins/lint.lua` `linters_by_ft`
+> 1. `bin/lint` — batch buckets + batched tool invocations (1 invocation/tool; authoritative gate for agents; nvim mirrors via `conform`)
+> 2. `config/nvim/init.lua` — `conform.formatters_by_ft` + `config/nvim/lua/kickstart/plugins/lint.lua` `linters_by_ft` (nvim's fast per-save; same map as batch)
 > 3. `agents/lint-lsp.md` — agent workflow (batch gate → LSP)
 >
 > **Rule:** change a tool, flag, or filetype mapping in one → update all three + this file.
@@ -11,20 +13,20 @@
 
 ---
 
-## 0. Architecture — No Per-Edit Hook, Batch Gate Owns Formatting
+## 0. Architecture — Agent Workflow (No Per-Edit Hook)
 
-`config/agent/extensions/lint-lsp.ts` was deleted — there is no agentic per-edit hook. Formatting is not done on `write`/`edit`; it is owned by the batch gate.
+`config/agent/extensions/lint-lsp.ts` deleted — no agentic per-edit hook. Agents do **not** auto-format on `write`/`edit`; all formatting/lint/vet is batch gate `bin/lint` → LSP (see `agents/lint-lsp.md` §3).
 
-- **nvim (human edits):** `conform.nvim` `format_on_save` (500ms, `formatters_by_ft` in `init.lua` §7) + `nvim-lint` on `BufEnter`/`BufWritePost`/`InsertLeave`. `lsp.formatOnWrite:false` — LSP never formats. Same formatter map as batch gate.
-- **Batch gate (`bin/lint`) — shared by nvim and agents:** one invocation per tool over `CHANGED_FILES` buckets (`PY_FILES`, `GO_FILES`, `SH_FILES`, `ZSH_FILES`, `LUA_FILES`, `TOML_FILES`, `JSON_FILES`, `YAML_FILES`, `CFN_FILES`, `MD_FILES`). File-aggregatable lint (ruff 3-pass, prettier, shfmt, stylua, tombi lint, cfn-lint, markdownlint) + package-level vet (basedpyright scoped to `PY_FILES`, golangci-lint per-package derived from changed Go dirs, lua_ls --check, zsh -n). Scoped — never workspace; `.venv` never listed (`git ls-files` excludes ignored). `basedpyright` uses `diagnosticMode: openFilesOnly`, `typeCheckingMode: standard`, `autoSearchPaths:true` — follows deps for signatures, reports only in listed files. If 3rd-party stub noise (`reportUnknownMemberType`) appears, **state it, don't auto-create `pyproject.toml`**.
+- **Agent batch gate (this file's focus):** `bin/lint [files|--all]` — one invocation per tool over `CHANGED_FILES` buckets (`PY_FILES`, `GO_FILES`, `SH_FILES`, `ZSH_FILES`, `LUA_FILES`, `TOML_FILES`, `JSON_FILES`, `YAML_FILES`, `CFN_FILES`, `MD_FILES`). File-aggregatable lint (ruff 3-pass, prettier, shfmt, stylua, tombi lint, cfn-lint, markdownlint) + package-level vet (basedpyright scoped to `PY_FILES`, golangci-lint per-package derived from changed Go dirs, lua_ls --check, zsh -n). Scoped — never workspace; `.venv` never listed (`git ls-files` excludes ignored). `basedpyright` uses `diagnosticMode: openFilesOnly`, `typeCheckingMode: standard`, `autoSearchPaths:true` — follows deps for signatures, reports only in listed files. If 3rd-party stub noise (`reportUnknownMemberType`) appears, **state it, don't auto-create `pyproject.toml`**.
+- **nvim (human edits) — not this file, see `config/nvim/README.md`:** `conform.nvim` `format_on_save` (500ms, `formatters_by_ft` §7) + `nvim-lint` on `BufEnter`/`BufWritePost` + live LSP (`basedpyright`/`gopls`/`shuck` `openFilesOnly`). Fast per-save; package vet (`golangci-lint`, `basedpyright "${PY_FILES[@]}"` scoped) deferred to batch gate. `lsp.formatOnWrite:false` — LSP never formats.
 
-**Function:** batch gate gives full lint/vet inputs for agent/human to determine subset to fix; nvim `conform` handles human save-time formatting.
+**Shared:** formatter map (`ruff`, `prettier`, `shfmt -ln=zsh`, `stylua`, `tombi`, `goimports`) and vet policy (scoped `openFilesOnly`, no workspace scan) are locked via 3-way SYNC. See [`README.md`](./README.md) for overall picture with both workflows.
 
 **Boundaries:**
 
-- No agentic hook — `lint-lsp.ts` deleted. No per-edit `basedpyright` CLI or `golangci-lint` sponsorship.
+- No agentic hook — `lint-lsp.ts` deleted. No per-edit `basedpyright` CLI or `golangci-lint` in agents.
 - Batch gate never scans workspace unscoped — `basedpyright "${PY_FILES[@]}"` only.
-- Formatting is file-level (batch via `tool files...`), vet is package-level (`golangci-lint ./pkg/...` per derived pkg, not hardcoded `pkg/`).
+- Formatting is file-level (batch via `tool files...`), vet is package-level (`golangci-lint ./pkg/...` per derived pkg, not hardcoded `pkg/`). Refer to `config/nvim/README.md` for nvim-specific triggers.
 
 ---
 

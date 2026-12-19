@@ -146,6 +146,14 @@ To upgrade (e.g. to 3.15):
     └── zshrc
 ```
 
+## Linting & Formatting — Two Workflows
+
+> **TL;DR:** nvim formats on save via `conform.nvim`; agents/batch/CI format+lint+vet via `bin/lint` (1 invocation/tool, scoped to changed files). Same formatter map, different trigger. See sync contract in [`README.lint-lsp.md`](./README.lint-lsp.md) and workflow details in [`agents/lint-lsp.md`](agents/lint-lsp.md).
+
+- **1. nvim (human edits)** — `config/nvim` (`init.lua` §7 `conform.nvim` `format_on_save` + `lua/kickstart/plugins/lint.lua` `nvim-lint` + live LSP `basedpyright`/`gopls`/`shuck` `openFilesOnly`). Fast per-save, file-level; package vet (`golangci-lint` per-pkg, `basedpyright "${PY_FILES[@]}"` scoped) is intentionally deferred to batch gate. Details in [`config/nvim/README.md`](config/nvim/README.md) (nvim-specific section at top).
+- **2. Agents / Batch / CI** — `bin/lint [files|--all]` — authoritative batch gate (1 invocation/tool over `PY_FILES`/`GO_FILES`/etc buckets; `ruff`/`prettier`/`shfmt`/`stylua`/`tombi` + `basedpyright` scoped `openFilesOnly` + `golangci-lint` per-derived-pkg). `.venv` never listed (`git ls-files`); stub noise stated, not auto-fixed. Agents run `bin/lint` then `pullDiagnostics` per `agents/lint-lsp.md`. Details in [`README.lint-lsp.md`](./README.lint-lsp.md) (agent-focused).
+- **Shared:** formatter/linter map (`ruff`, `prettier`, `shfmt -ln=zsh`, `stylua`, `tombi`, `goimports`, `markdownlint`, `cfn-lint`) and vet policy (`typeCheckingMode:standard`, no workspace scan) are locked via 3-way SYNC (`bin/lint` ↔ `config/nvim/init.lua` ↔ `agents/lint-lsp.md` + this file). Verify with `bin/lint --all` + `bin/check-tooling`.
+
 ## Package inventory
 
 See [packages.md](packages.md) for a complete table of system packages, language tools, Neovim plugins, Mason-managed tools, formatters, and Treesitter parsers.
