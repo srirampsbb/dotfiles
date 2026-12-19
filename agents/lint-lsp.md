@@ -5,7 +5,7 @@ After editing files in a batch, before `git commit`: format, lint, vet, and fix.
 ## Run
 
 ```bash
-~/.dotfiles/bin/lint [files]      # omit files → staged/unstaged/untracked; --all → repo
+~/.dotfiles/bin/lint [files]      # no files → auto-detect staged + unstaged + untracked (non-ignored); --all → full repo (git ls-files)
 # then
 pullDiagnostics for modified files  # via LSP: basedpyright/gopls/shuck/lua_ls (openFilesOnly)
 ```
