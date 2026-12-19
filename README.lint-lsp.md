@@ -14,15 +14,16 @@
 
 ## 0. Architecture — Tier 1 Hook vs Tier 2+3 Batch Gate
 
-- **Tier 1 — Per-edit hook (`lint-lsp.ts`):** file-level, cheap, mutating. Only **formatters** (`ruff`, `prettier`, `shfmt`, `stylua`, `tombi format`, `trim`, `goimports`) on the single file just written. No lint/vet — those batch better. Reports formatter failures as `additionalContext`.
-- **Tier 2+3 — Batch gate (`bin/lint`):** one invocation per tool over `CHANGED_FILES` buckets (`PY_FILES`, `GO_FILES`, `SH_FILES`, `ZSH_FILES`, `LUA_FILES`, `TOML_FILES`, `JSON_FILES`, `YAML_FILES`, `CFN_FILES`, `MD_FILES`). File-aggregatable lint (ruff 3-pass, prettier, shfmt, stylua, tombi lint, cfn-lint, markdownlint) + package-level vet (basedpyright scoped to `PY_FILES`, golangci-lint per-package derived from changed Go dirs, lua_ls --check, zsh -n). Scoped — never workspace; `.venv` never listed (`git ls-files` excludes ignored). `basedpyright` uses `diagnosticMode: openFilesOnly`, `typeCheckingMode: standard`, `autoSearchPaths:true` — follows deps for signatures, reports only in listed files. If 3rd-party stub noise (`reportUnknownMemberType`) appears, **state it, don't auto-create `pyproject.toml`**.
+- **Tier 1 — Per-edit hook (`lint-lsp.ts`):** **pi + OMP agentic harnesses only — does NOT run in nvim.** File-level, cheap, mutating. Only **formatters** (`ruff`, `prettier`, `shfmt`, `stylua`, `tombi format`, `trim`, `goimports`) on the single file just written via `write`/`edit` tool. No lint/vet — those batch better. Reports formatter failures as `additionalContext`. `lsp.formatOnWrite:false` in `init.lua` §7 is nvim-only (`conform` owns nvim formatting); the hook is the formatter of record for agent edits that bypass nvim. nvim's parallel Tier 1 is `conform.nvim` `format_on_save` (same `formatters_by_ft` mapping, 500ms); the hook mirrors it for pi/OMP.
+- **Tier 2+3 — Batch gate (`bin/lint`):** shared by nvim and agents. One invocation per tool over `CHANGED_FILES` buckets (`PY_FILES`, `GO_FILES`, `SH_FILES`, `ZSH_FILES`, `LUA_FILES`, `TOML_FILES`, `JSON_FILES`, `YAML_FILES`, `CFN_FILES`, `MD_FILES`). File-aggregatable lint (ruff 3-pass, prettier, shfmt, stylua, tombi lint, cfn-lint, markdownlint) + package-level vet (basedpyright scoped to `PY_FILES`, golangci-lint per-package derived from changed Go dirs, lua_ls --check, zsh -n). Scoped — never workspace; `.venv` never listed (`git ls-files` excludes ignored). `basedpyright` uses `diagnosticMode: openFilesOnly`, `typeCheckingMode: standard`, `autoSearchPaths:true` — follows deps for signatures, reports only in listed files. If 3rd-party stub noise (`reportUnknownMemberType`) appears, **state it, don't auto-create `pyproject.toml`**.
 
-**Function:** hook fixes formatting instantly; batch gate gives full lint/vet inputs for agent to determine subset to fix.
+**Function:** hook fixes formatting instantly for agent edits; batch gate gives full lint/vet inputs for agent to determine subset to fix.
 
 **Boundaries:**
 
-- Hook never spawns `basedpyright` CLI or `golangci-lint` (needs package context, 10-100x cost) — delegated to batch gate.
+- Hook never spawns `basedpyright` CLI or `golangci-lint` (needs package context, 10-100x cost) — delegated to batch gate. Hook also never assumes workspace scan — changed-files only. Full picture is `bin/lint --all` gate.
 - Batch gate never scans workspace unscoped — `basedpyright "${PY_FILES[@]}"` only.
+- nvim never runs the hook; pi/OMP never run `conform`. SYNC contract keeps their formatter maps identical.
 - Formatting is file-level (batch via `tool files...`), vet is package-level (`golangci-lint ./pkg/...` per derived pkg, not hardcoded `pkg/`).
 
 ---
