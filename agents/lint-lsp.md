@@ -1,26 +1,13 @@
 # AI Agent — Lint & Fix Before Commit
 
-After editing files in a batch, before `git commit`: format, lint, vet, and fix.
+After batch edits, before `git commit`:
 
-## Run
+## Actions
 
-```bash
-~/.dotfiles/bin/lint [files]      # no files → auto-detect staged + unstaged + untracked (non-ignored); --all → full repo (git ls-files)
-# then
-pullDiagnostics for modified files  # via LSP: basedpyright (py), gopls (go), shuck (sh/bash/zsh), lua_ls (lua), jsonls (json), yamlls (yaml), marksman (md), rust_analyzer (rs) — openFilesOnly
-```
-
-- `bin/lint` auto-fixes formatting (`ruff`, `prettier`, `shfmt`, `stylua`, `tombi`, `goimports`) — 1 invocation/tool, scoped to changed files. `.venv` ignored; stub noise (`reportUnknownMemberType`) stated, not hidden.
-- Vet is package-level (`basedpyright "${PY_FILES[@]}"` scoped, `golangci-lint ./<pkg>/...`, `zsh -n`, `lua --check`) — shown in `bin/lint` + LSP. **you fix** via code actions.
-
-## Fix
-
-1. Address `bin/lint` `!! FAILED CHECKS` / `!! ERROR:` (exit `1`=failed, `2`=tool missing, `3`=both) — re-run until clean.
-2. Pull LSP diagnostics for edited files, fix errors → warnings (prefer code actions).
-   - **Complex vet/LSP (signature change, import cycle, cross-file type):** take holistic view — `git diff --name-only $(git merge-base HEAD main)...HEAD` (or `main...HEAD`) → run `bin/lint` on all branch files and fix across package, not just the error's file.
-3. Re-run `bin/lint` + diagnostics until clean or blocked.
-
-LSP timeout/crash: retry once, else emit `ERROR: Missing or unavailable LSP "<server>" for <file>. <reason>`.
+1. **Batch gate:** `~/.dotfiles/bin/lint [files]` — no files → staged+unstaged+untracked (non-ignored); `--all` → full repo. Auto-fixes formatting (1 invocation/tool, scoped). `.venv` ignored; stub noise stated.
+2. **LSP:** `pullDiagnostics` for edited files via `basedpyright` (py), `gopls` (go), `shuck` (sh/bash/zsh), `lua_ls` (lua), `jsonls` (json), `yamlls` (yaml), `marksman` (md), `rust_analyzer` (rs) — `openFilesOnly`.
+3. **Fix:** address `!! FAILED CHECKS`/`!! ERROR:` (codes `1`=failed, `2`=tool missing, `3`=both) and LSP errors → warnings (prefer code actions). For complex vet (signature, import cycle, cross-file type) use holistic view: `git diff --name-only $(git merge-base HEAD main)...HEAD` → `bin/lint` all branch files, fix across package.
+4. **Re-verify:** re-run `bin/lint` + diagnostics until clean or blocked. LSP timeout/crash → retry once, else `ERROR:`.
 
 ## Output (4 sections, `None` if empty)
 
